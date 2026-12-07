@@ -1,0 +1,27 @@
+// A VS Code colour theme as an extension would ship one: comments, trailing commas, see-through colours, syntax colours.
+{
+  "$schema": "vscode://schemas/color-theme",
+  "name": "Ember Test",
+  "type": "dark",
+  "semanticHighlighting": true,
+  "colors": {
+    "editor.background": "#1c1917",
+    "editor.foreground": "#e7e5e4",
+    "foreground": "#e7e5e4",
+    "sideBar.background": "#292524",
+    "sideBar.border": "#44403c",
+    "list.hoverBackground": "#ffffff14",
+    "descriptionForeground": "#a8a29e",
+    "button.background": "#f97316",
+    "button.foreground": "#1c1917",
+    "focusBorder": "#f97316aa",
+    "errorForeground": "#f87171",
+    "editorWarning.foreground": "#fbbf24",
+    "terminal.ansiGreen": "#4ade80",
+    "tab.activeBackground": "#1c1917",
+    "statusBar.background": "#0c0a09" // not read
+  },
+  "tokenColors": [
+    { "scope": ["comment"], "settings": { "foreground": "#78716c", "fontStyle": "italic" } }
+  ]
+}

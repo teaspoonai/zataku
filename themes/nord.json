@@ -1,0 +1,22 @@
+{
+  // The Nord palette (https://www.nordtheme.com, MIT), as a VS Code colour theme with the keys this shell reads.
+  "name": "Nord",
+  "type": "dark",
+  "colors": {
+    "editor.background": "#2e3440",
+    "foreground": "#d8dee9",
+    "sideBar.background": "#2e3440",
+    "sideBar.border": "#3b4252",
+    "list.hoverBackground": "#3b4252",
+    "descriptionForeground": "#a3adbf",
+    "button.background": "#88c0d0",
+    "button.foreground": "#2e3440",
+    "focusBorder": "#88c0d0",
+    "textLink.foreground": "#88c0d0",
+    "errorForeground": "#bf616a",
+    "editorWarning.foreground": "#ebcb8b",
+    "terminal.ansiGreen": "#a3be8c",
+    "list.activeSelectionBackground": "#434c5e",
+    "widget.shadow": "#00000066"
+  }
+}

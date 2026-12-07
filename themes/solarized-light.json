@@ -1,0 +1,21 @@
+{
+  // The Solarized palette (https://ethanschoonover.com/solarized, MIT), light, as a VS Code colour theme with the keys this shell reads.
+  "name": "Solarized Light",
+  "type": "light",
+  "colors": {
+    "editor.background": "#fdf6e3",
+    "foreground": "#073642",
+    "sideBar.background": "#eee8d5",
+    "sideBar.border": "#ddd6c1",
+    "list.hoverBackground": "#dfd9c6",
+    "descriptionForeground": "#586e75",
+    "button.background": "#268bd2",
+    "button.foreground": "#fdf6e3",
+    "focusBorder": "#268bd2",
+    "textLink.foreground": "#268bd2",
+    "errorForeground": "#dc322f",
+    "editorWarning.foreground": "#b58900",
+    "terminal.ansiGreen": "#859900",
+    "widget.shadow": "#00000026"
+  }
+}

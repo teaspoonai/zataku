@@ -1,0 +1,22 @@
+{
+  // The Dracula palette (https://draculatheme.com, MIT), as a VS Code colour theme with the keys this shell reads.
+  "name": "Dracula",
+  "type": "dark",
+  "colors": {
+    "editor.background": "#282a36",
+    "foreground": "#f8f8f2",
+    "sideBar.background": "#21222c",
+    "sideBar.border": "#191a21",
+    "list.hoverBackground": "#44475a75",
+    "descriptionForeground": "#9aa5ce",
+    "button.background": "#bd93f9",
+    "button.foreground": "#282a36",
+    "focusBorder": "#bd93f9",
+    "textLink.foreground": "#8be9fd",
+    "errorForeground": "#ff5555",
+    "editorWarning.foreground": "#ffb86c",
+    "terminal.ansiGreen": "#50fa7b",
+    "list.activeSelectionBackground": "#44475a",
+    "widget.shadow": "#00000080"
+  }
+}

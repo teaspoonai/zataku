@@ -1,0 +1,19 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "ignorePatterns": ["dist/**", "node_modules/**", "tests/shots/**"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn"
+  },
+  "plugins": ["typescript", "unicorn", "oxc"],
+  "rules": {
+    "typescript/no-this-alias": ["error", { "allowedNames": ["self"] }],
+    "eslint/no-underscore-dangle": [
+      "warn",
+      {
+        "allowAfterThis": true,
+        "allow": ["_meta", "__openclaw", "__ZATAKU_SANDBOX_PORT__", "types_"]
+      }
+    ]
+  }
+}
