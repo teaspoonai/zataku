@@ -459,12 +459,14 @@ export class PanelManager {
           };
     this.opening.set(key, opts);
     try {
-      this.dockview.addPanel({
-        id: key,
-        component: type.id,
-        title: opts.title ?? type.title,
-        ...where,
-      } as Parameters<DockviewApi["addPanel"]>[0]);
+      this.holding(() =>
+        this.dockview.addPanel({
+          id: key,
+          component: type.id,
+          title: opts.title ?? type.title,
+          ...where,
+        } as Parameters<DockviewApi["addPanel"]>[0]),
+      );
     } finally {
       this.opening.delete(key);
     }
@@ -551,6 +553,10 @@ export class PanelManager {
   }
 
   put(panel: Panel, spot: Spot) {
+    this.holding(() => this.putNow(panel, spot));
+  }
+
+  private putNow(panel: Panel, spot: Spot) {
     if (spot.place === "group") {
       const group = this.dockview.getGroup(spot.id);
       if (group && group.api.location.type === "grid") {
@@ -806,37 +812,71 @@ export class PanelManager {
     if (this.fixing) return;
     const desk = `${this.desk.clientWidth}x${this.desk.clientHeight}`;
     if (!resized && this.deskSize && desk !== this.deskSize) return; // mid-resize: the observer's turn comes
-    const docked = this.dockview.groups.filter(
-      (g) => g.api.location.type === "grid" && !g.element.classList.contains("zt-stage-group"),
-    );
+    const docked = this.docked();
     if (this.reshaped || resized) {
-      this.fixing = true;
-      // only across its split: a group that spanned the desk one way still does
       const [oldW = 0, oldH = 0] = this.deskSize.split("x").map(Number);
-      try {
-        // setting one moves its neighbour, which may be another docked group: go round until they hold
-        for (let pass = 0, moved = true; moved && pass < 4; pass++) {
-          moved = false;
-          for (const g of docked) {
-            const was = this.sizes.get(g.id);
-            if (!was) continue;
-            if (was.width < oldW - 2 && was.width !== g.api.width) {
-              g.api.setSize({ width: was.width });
-              moved = true;
-            }
-            if (was.height < oldH - 2 && was.height !== g.api.height) {
-              g.api.setSize({ height: was.height });
-              moved = true;
-            }
-          }
-        }
-      } finally {
-        this.fixing = false;
-      }
+      this.restoreSizes(docked, this.sizes, oldW, oldH);
     }
     this.reshaped = false;
     this.deskSize = desk;
     this.sizes = new Map(docked.map((g) => [g.id, { width: g.api.width, height: g.api.height }]));
+  }
+
+  private docked() {
+    return this.dockview.groups.filter(
+      (g) => g.api.location.type === "grid" && !g.element.classList.contains("zt-stage-group"),
+    );
+  }
+
+  /** Add or move a panel, and keep the docked panels that were there at their sizes. Dockview
+   *  makes room for a new docked group by squeezing its neighbours (down to their minimum), and
+   *  reports the layout only later, when the squeezed sizes look like the ones to keep. So the
+   *  sizes are read before and put back straight after, while it is still known which is which. */
+  private holding<T>(fn: () => T): T {
+    const before = new Map(
+      this.docked().map((g) => [g.id, { width: g.api.width, height: g.api.height }]),
+    );
+    const deskW = this.desk.clientWidth,
+      deskH = this.desk.clientHeight;
+    const out = fn();
+    const docked = this.docked();
+    this.restoreSizes(docked, before, deskW, deskH);
+    this.reshaped = false;
+    this.deskSize = `${deskW}x${deskH}`;
+    this.sizes = new Map(docked.map((g) => [g.id, { width: g.api.width, height: g.api.height }]));
+    return out;
+  }
+
+  /** put docked groups back at these sizes, across their split only (a group that spanned the
+   *  desk one way still does); the middle of the desk takes the difference */
+  private restoreSizes(
+    docked: ReturnType<PanelManager["docked"]>,
+    sizes: Map<string, { width: number; height: number }>,
+    deskW: number,
+    deskH: number,
+  ) {
+    if (this.fixing) return;
+    this.fixing = true;
+    try {
+      // setting one moves its neighbour, which may be another docked group: go round until they hold
+      for (let pass = 0, moved = true; moved && pass < 4; pass++) {
+        moved = false;
+        for (const g of docked) {
+          const was = sizes.get(g.id);
+          if (!was) continue;
+          if (was.width < deskW - 2 && was.width !== g.api.width) {
+            g.api.setSize({ width: was.width });
+            moved = true;
+          }
+          if (was.height < deskH - 2 && was.height !== g.api.height) {
+            g.api.setSize({ height: was.height });
+            moved = true;
+          }
+        }
+      }
+    } finally {
+      this.fixing = false;
+    }
   }
 
   /** panels that fill the desk follow its size */

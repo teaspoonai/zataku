@@ -254,6 +254,46 @@ try {
   );
   await page.screenshot({ path: "tests/shots/docked.png" });
 
+  // two panels docked on opposite sides, opened back to back (as at startup): neither is squeezed.
+  // Dockview makes room for the second by shrinking the first, and reports the layout only after.
+  const together = async () =>
+    page.evaluate(() => {
+      const w = (k) => Math.round(window.zataku.panels.get(k).el.getBoundingClientRect().width);
+      return { chat: w("chat"), settings: w("settings") };
+    });
+  await page.evaluate(() => {
+    const z = window.zataku.panels;
+    z.close("settings");
+    z.close("chat");
+    z.open("chat");
+    z.open("settings", { place: "left" });
+  });
+  const t0 = await together();
+  await new Promise((r) => setTimeout(r, 400)); // after Dockview's own layout pass too
+  const t1 = await together();
+  check(
+    "panels docked on both sides at once keep their sizes",
+    [t0, t1].every((t) => Math.abs(t.chat - chat0.w) < 3 && Math.abs(t.settings - 360) < 3),
+    `${JSON.stringify(t0)} then ${JSON.stringify(t1)}`,
+  );
+
+  // the shell's field style is for text fields: a slider or checkbox keeps the browser's own look
+  check(
+    "sliders and checkboxes aren't styled as text fields",
+    await page.evaluate(() => {
+      const holder = document.createElement("div");
+      window.zataku.panels.get("settings").body.append(holder);
+      const range = Object.assign(document.createElement("input"), { type: "range" });
+      const box = Object.assign(document.createElement("input"), { type: "checkbox" });
+      const text = document.createElement("input");
+      holder.append(range, box, text);
+      const pad = (e) => getComputedStyle(e).paddingLeft;
+      const ok = pad(range) !== pad(text) && pad(box) !== pad(text) && pad(text) === "9px";
+      holder.replaceWith();
+      return ok;
+    }),
+  );
+
   await say('show_counter {"start": 3}');
   await until("the app card", () => page.$(".zt-app-card iframe"));
   check(

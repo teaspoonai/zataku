@@ -100,7 +100,9 @@ body {
   color: var(--zt-text);
   background: var(--zt-surface-2);
 }
-.zt-root input,
+/* text fields: not sliders, checkboxes, radios or colour pickers, which keep the browser's own look */
+.zt-root
+  input:not([type="range"], [type="checkbox"], [type="radio"], [type="color"], [type="file"]),
 .zt-root textarea,
 .zt-root select {
   background: var(--zt-bg);
@@ -108,6 +110,11 @@ body {
   border-radius: 8px;
   padding: 6px 9px;
   min-width: 0;
+}
+.zt-root input[type="range"],
+.zt-root input[type="checkbox"],
+.zt-root input[type="radio"] {
+  accent-color: var(--zt-accent);
 }
 .zt-root :focus-visible {
   outline: 2px solid var(--zt-accent);
