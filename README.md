@@ -20,7 +20,7 @@ they all need, and nothing about what the app itself is:
 
 Agents are plugins. Three are included: **OpenClaw** (a gateway over WebSocket), **ACP agents**
 (anything that speaks the [Agent Client Protocol](https://agentclientprotocol.com): Claude Code,
-Codex, Gemini CLI, goose, ..., started for the page by the server), and the **MCP bench** (no model:
+Hermes, Codex, Gemini CLI, goose, ..., started for the page by the server), and the **MCP bench** (no model:
 you call the tools yourself, for building and checking MCP servers and their apps).
 
 The agent sees the desk and works it: it can read where the panels are, open, move, resize and
@@ -270,7 +270,13 @@ With `widgets()` the agent can show the user a page it writes, in a window of it
 looks the forecast up and shows it; asked again, it replaces it in place (same id).
 
 A widget runs as an MCP App does, in the app sandbox on an origin of its own with no network, so
-its data is in its HTML. It is wrapped in a page that speaks the MCP Apps handshake for it and
+its data is in its HTML. **Where widgets may load from** is the user's list, in Settings →
+Widgets: origins (like `https://cdn.jsdelivr.net`) that widgets may load scripts, styles, images,
+fonts and media from, so a widget can use a library from a CDN instead of carrying it. It is empty
+at first. Fetching data stays shut either way, and the agent is told which sources it has (and
+not to paste large encoded data into a widget: a long string copied by hand breaks on one wrong
+character). Each origin on the list sees the user's address when a widget loads from it, and
+runs its code in the widget: allow only ones you trust. It is wrapped in a page that speaks the MCP Apps handshake for it and
 gives it the app's look: the theme's colours and fonts as the spec's CSS variables
 (`--color-background-primary`, `--color-text-primary`, `--font-sans`, ...), which follow the theme,
 and plain styles for text, tables and buttons. A script in it can send the agent a message as the
@@ -296,7 +302,8 @@ A browser makes a page work for a picture of itself, so there are three ways, tr
 Whether the agent may is the user's setting (Settings → Screen): **ask each time** (the
 default), allow, or never. Asking puts the question under the chat (Allow / Allow, and share the
 tab / Always allow / Don't allow), and a panel that was captured flashes, so it is never done
-unseen. `shell.questions.ask()` is how the app asks the user anything of its own; the chat shows
+unseen. `shell.questions.ask()` is how the app asks the user anything of its own, and
+`shell.settings.add()` how a plugin adds a section to Settings; the chat shows
 the questions. In the chat, pictures a tool gave back show with it.
 
 ### An agent
@@ -353,6 +360,7 @@ official [TypeScript SDK](https://github.com/agentclientprotocol/typescript-sdk)
         "command": "npx",
         "args": ["-y", "@agentclientprotocol/claude-agent-acp"],
       },
+      "hermes": { "name": "Hermes", "command": "hermes", "args": ["acp"] },
       "gemini": { "name": "Gemini CLI", "command": "gemini", "args": ["--acp"] },
       "codex": {
         "name": "Codex",
@@ -377,7 +385,9 @@ another agent is picked. What it covers:
 - **Questions**: when the agent asks before it acts (`session/request_permission`), the options
   are buttons in the log.
 - **The app's commands**: the agent is handed the command bridge as an MCP server when it starts
-  a session, if it takes MCP servers over HTTP, so it can work the desk with no setup.
+  a session, so it can work the desk with no setup: over HTTP when it takes that, otherwise as a
+  command it runs (`server/mcp-stdio.mjs`, the kind every ACP agent must accept) that passes the
+  messages on to the bridge.
 - **Sessions**: an agent that can load a session gets its conversation back after a reload, and
   the session picker lists them (the agent's own list, or the ones started here).
 - **Notes** (desk notes, an app's context) go with the next prompt: ACP has no other way to give
@@ -394,7 +404,8 @@ one of those or inside one:
 "claude": { "command": "npx", "args": ["-y", "@agentclientprotocol/claude-agent-acp"], "cwd": "~/agent-work", "folders": ["~/agent-work", "~/projects"] }
 ```
 
-The page offers no files or terminal of its own; the agent uses its own. Only agents in the config
+The page offers no files or terminal of its own; the agent uses its own. The only MCP server the
+page may hand an agent as a command to run is that bridge: the relay refuses any other. Only agents in the config
 are started, and only for a page from the server's own origin; whoever can reach the server can
 still start them, so keep it on a network you trust. `ZATAKU_ACP_LOG=1` copies their stderr to the
 server's console.

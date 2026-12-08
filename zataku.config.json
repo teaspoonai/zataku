@@ -8,6 +8,11 @@
         "name": "Claude Code",
         "command": "npx",
         "args": ["-y", "@agentclientprotocol/claude-agent-acp"]
+      },
+      "hermes": {
+        "name": "Hermes",
+        "command": "hermes",
+        "args": ["acp"]
       }
     }
   }

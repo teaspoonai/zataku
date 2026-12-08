@@ -8,6 +8,7 @@ import { CommandRegistry } from "./commands";
 import { mountPalette } from "./palette";
 import { ThemeManager } from "../theme/manager";
 import { Questions } from "./questions";
+import { SettingsRegistry } from "./settings";
 import { ScreenCapture } from "../capture/screen";
 
 // The shell: what every app built on this has. A root element with three layers,
@@ -51,6 +52,8 @@ export class Shell {
   readonly themes: ThemeManager;
   /** questions the app asks the user (the chat shows them) */
   readonly questions = new Questions();
+  /** sections plugins add to the Settings panel */
+  readonly settings = new SettingsRegistry();
   /** screenshots, for the agent */
   readonly screen: ScreenCapture;
   readonly backdrop: HTMLElement;

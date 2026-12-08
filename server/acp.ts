@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 
 // The ACP relay: agents that speak the Agent Client Protocol (https://agentclientprotocol.com),
@@ -55,7 +56,27 @@ export interface AcpAgentInfo {
   folders?: string[];
   /** the home folder on the server, for a "~" the user types */
   home: string;
+  /** the command that serves the app's commands as a stdio MCP server, for an agent that takes
+   *  MCP servers only as commands: run it with the bridge's URL after these args */
+  mcpStdio?: { command: string; args: string[] };
 }
+
+/** the command bridge as a stdio MCP server (server/mcp-stdio.mjs), wherever this runs from */
+export const MCP_STDIO = (() => {
+  const here = (rel: string) => {
+    try {
+      return fileURLToPath(new URL(rel, import.meta.url));
+    } catch {
+      return "";
+    }
+  };
+  const script = [
+    here("./mcp-stdio.mjs"),
+    here("../server/mcp-stdio.mjs"),
+    path.resolve("server/mcp-stdio.mjs"),
+  ].find((p) => p && fs.existsSync(p));
+  return script ? { command: process.execPath, args: [script] } : null;
+})();
 
 /** the methods whose params name the folder a session works in */
 const SESSION_METHODS = new Set(["session/new", "session/load", "session/resume", "session/list"]);
@@ -74,6 +95,7 @@ export function acpRelay(opts: AcpRelayOptions) {
       name: a.name ?? id,
       cwd: folder(a.cwd ?? "."),
       home: os.homedir(),
+      ...(MCP_STDIO ? { mcpStdio: MCP_STDIO } : {}),
       ...(a.folders ? { folders: a.folders.map(folder) } : {}),
     }));
 
@@ -163,7 +185,7 @@ export function acpRelay(opts: AcpRelayOptions) {
     ws.on("message", (data, binary) => {
       if (binary || !child.stdin?.writable) return;
       const text = data.toString();
-      const refused = refuseFolder(text, roots);
+      const refused = refuseSession(text, roots);
       if (refused) {
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(refused));
         return;
@@ -206,9 +228,15 @@ function folder(p: string) {
   return path.resolve(p === "~" || p.startsWith("~/") ? path.join(os.homedir(), p.slice(1)) : p);
 }
 
-/** A message from the page that starts, loads or lists sessions in a folder it may not use: the
- *  error to answer it with, in place of passing it on. */
-export function refuseFolder(text: string, roots: string[] | undefined) {
+/** A message from the page that starts, loads or lists sessions in a folder it may not use, or
+ *  hands the agent an MCP server to run that isn't the app's own: the error to answer it with, in
+ *  place of passing it on. (An MCP server given as a command is one the agent starts: from the
+ *  page, the only one allowed is the bridge's, below.) */
+export function refuseSession(
+  text: string,
+  roots: string[] | undefined,
+  stdio: { command: string; args: string[] } | null = MCP_STDIO,
+) {
   let m: { id?: unknown; method?: unknown; params?: Record<string, unknown> };
   try {
     m = JSON.parse(text);
@@ -221,12 +249,25 @@ export function refuseFolder(text: string, roots: string[] | undefined) {
     ...(m.method === "session/list" && p.cwd == null ? [] : [p.cwd]),
     ...(Array.isArray(p.additionalDirectories) ? p.additionalDirectories : []),
   ];
+  const refuse = (why: string) =>
+    m.id === undefined ? null : { jsonrpc: "2.0", id: m.id, error: { code: -32602, message: why } };
   for (const dir of asked) {
     const why = folderProblem(dir, roots);
-    if (why)
-      return m.id === undefined
-        ? null
-        : { jsonrpc: "2.0", id: m.id, error: { code: -32602, message: why } };
+    if (why) return refuse(why);
+  }
+  for (const server of Array.isArray(p.mcpServers) ? p.mcpServers : []) {
+    const s = server as { type?: unknown; command?: unknown; args?: unknown; env?: unknown };
+    if (s.type === "http" || s.type === "sse") continue; // an address: the agent runs nothing
+    const args = Array.isArray(s.args) ? s.args : [];
+    const ours =
+      !!stdio &&
+      s.command === stdio.command &&
+      args.length === stdio.args.length + 1 &&
+      stdio.args.every((a, i) => args[i] === a) &&
+      /^https?:\/\//.test(String(args.at(-1))) &&
+      (!Array.isArray(s.env) || s.env.length === 0);
+    if (!ours)
+      return refuse("the page may hand an agent no command to run but the app's own MCP server");
   }
   return null;
 }

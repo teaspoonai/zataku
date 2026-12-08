@@ -6,7 +6,7 @@ import WebSocket from "ws";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { acpRelay, refuseFolder } from "../server/acp";
+import { acpRelay, refuseSession } from "../server/acp";
 import { describe as describeChange } from "../src/agent/desk";
 
 // The ACP relay, on a real HTTP server, with the stand-in agent (tests/mock-acp-agent.mjs) as the
@@ -118,10 +118,10 @@ describe("the folder an agent works in", () => {
     fs.mkdirSync(path.join(tmp, "work"), { recursive: true }) ?? path.join(tmp, "work");
 
   it("is any folder there is, unless the config names some", () => {
-    expect(refuseFolder(msg("session/new", { cwd: tmp, mcpServers: [] }), undefined)).toBeNull();
-    expect(refuseFolder(msg("session/new", { cwd: inside, mcpServers: [] }), [tmp])).toBeNull();
+    expect(refuseSession(msg("session/new", { cwd: tmp, mcpServers: [] }), undefined)).toBeNull();
+    expect(refuseSession(msg("session/new", { cwd: inside, mcpServers: [] }), [tmp])).toBeNull();
     expect(
-      refuseFolder(msg("session/load", { cwd: os.homedir(), sessionId: "s" }), [tmp]),
+      refuseSession(msg("session/load", { cwd: os.homedir(), sessionId: "s" }), [tmp]),
     ).toMatchObject({
       id: 7,
       error: { message: expect.stringMatching(/isn't one of the folders/) },
@@ -130,14 +130,14 @@ describe("the folder an agent works in", () => {
 
   it("must be a full path to a folder that exists", () => {
     expect(
-      refuseFolder(msg("session/new", { cwd: "work", mcpServers: [] }), undefined)?.error.message,
+      refuseSession(msg("session/new", { cwd: "work", mcpServers: [] }), undefined)?.error.message,
     ).toMatch(/full path/);
     expect(
-      refuseFolder(msg("session/new", { cwd: path.join(tmp, "nope"), mcpServers: [] }), undefined)
+      refuseSession(msg("session/new", { cwd: path.join(tmp, "nope"), mcpServers: [] }), undefined)
         ?.error.message,
     ).toMatch(/no folder/);
     expect(
-      refuseFolder(
+      refuseSession(
         msg("session/new", { cwd: tmp, additionalDirectories: ["/nope/x"], mcpServers: [] }),
         undefined,
       )?.error.message,
@@ -145,9 +145,71 @@ describe("the folder an agent works in", () => {
   });
 
   it("leaves other messages alone, and a list without a folder", () => {
-    expect(refuseFolder(msg("session/prompt", { cwd: "whatever" }), [tmp])).toBeNull();
-    expect(refuseFolder(msg("session/list", {}), [tmp])).toBeNull();
-    expect(refuseFolder("not json", [tmp])).toBeNull();
+    expect(refuseSession(msg("session/prompt", { cwd: "whatever" }), [tmp])).toBeNull();
+    expect(refuseSession(msg("session/list", {}), [tmp])).toBeNull();
+    expect(refuseSession("not json", [tmp])).toBeNull();
+  });
+});
+
+describe("MCP servers the page hands an agent", () => {
+  const stdio = { command: "/usr/bin/node", args: ["/app/server/mcp-stdio.mjs"] };
+  const msg = (mcpServers: unknown[]) =>
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "session/new",
+      params: { cwd: os.tmpdir(), mcpServers },
+    });
+
+  it("may be an address, or the app's own bridge as a command", () => {
+    expect(
+      refuseSession(
+        msg([{ type: "http", name: "z", url: "http://localhost/zataku/mcp", headers: [] }]),
+        undefined,
+        stdio,
+      ),
+    ).toBeNull();
+    expect(
+      refuseSession(
+        msg([
+          {
+            name: "z",
+            command: "/usr/bin/node",
+            args: ["/app/server/mcp-stdio.mjs", "http://localhost:5273/zataku/mcp?page=x"],
+            env: [],
+          },
+        ]),
+        undefined,
+        stdio,
+      ),
+    ).toBeNull();
+  });
+
+  it("may not be any other command", () => {
+    for (const s of [
+      { name: "x", command: "rm", args: ["-rf", "/"], env: [] },
+      {
+        name: "x",
+        command: "/usr/bin/node",
+        args: ["/app/server/mcp-stdio.mjs", "--eval=1"],
+        env: [],
+      },
+      {
+        name: "x",
+        command: "/usr/bin/node",
+        args: ["/app/server/mcp-stdio.mjs", "http://x", "more"],
+        env: [],
+      },
+      {
+        name: "x",
+        command: "/usr/bin/node",
+        args: ["/app/server/mcp-stdio.mjs", "http://x"],
+        env: [{ name: "NODE_OPTIONS", value: "--require=/tmp/x" }],
+      },
+    ])
+      expect(refuseSession(msg([s]), undefined, stdio)?.error.message, JSON.stringify(s)).toMatch(
+        /no command to run/,
+      );
   });
 });
 

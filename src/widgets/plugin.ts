@@ -3,6 +3,7 @@ import { AppView } from "../apps/view";
 import { defaultSandboxOrigin, sandboxUrlFor } from "../apps/sandbox";
 import type { McpAppBackend } from "../apps/types";
 import { PLACES, type Place } from "../panels/types";
+import { h } from "../core/dom";
 
 // Widgets: small pages the agent writes and shows on the desk (a forecast, a table, a chart, a
 // checklist), each in a window of its own.
@@ -11,7 +12,9 @@ import { PLACES, type Place } from "../panels/types";
 //   widgets.close {id}
 //
 // A widget runs as an MCP App does: in the app sandbox, on an origin of its own, with no network,
-// so what it shows has to be in its HTML. It is wrapped in a page that speaks the MCP Apps
+// so what it shows has to be in its HTML; except that the user may allow sources (Settings →
+// Widgets: a CDN, say) that widgets load scripts, styles, images, fonts and media from. Fetching
+// data stays shut either way. It is wrapped in a page that speaks the MCP Apps
 // handshake for it and gives it the app's look: the theme's colours and fonts as the spec's CSS
 // variables (they follow when the theme changes), and plain styles for text, tables and buttons.
 // A script in it can send the agent a message as the user: zataku.send("…").
@@ -49,6 +52,8 @@ export function widgets(opts: WidgetsOptions = {}): Plugin {
         store.set("all", rest);
       };
       const views = new Map<string, AppView>();
+      /** where widgets may load scripts and such from: the user's list */
+      const sources = () => store.get<string[]>("sources", []);
 
       const backend = (id: string): McpAppBackend => ({
         load: async () => {
@@ -56,9 +61,12 @@ export function widgets(opts: WidgetsOptions = {}): Plugin {
           if (!w) throw new Error("this widget is gone");
           const origin = opts.sandboxOrigin ?? defaultSandboxOrigin();
           if (!origin) throw new Error("no app sandbox is set up (widgets({ sandboxOrigin }))");
+          const allowed = sources();
+          const csp = allowed.length ? { resourceDomains: allowed } : undefined;
           return {
-            sandboxUrl: sandboxUrlFor(origin, undefined, location.origin),
+            sandboxUrl: sandboxUrlFor(origin, csp, location.origin),
             html: wrap(w.html),
+            ...(csp ? { csp } : {}),
             toolInput: {},
           };
         },
@@ -118,7 +126,11 @@ export function widgets(opts: WidgetsOptions = {}): Plugin {
                 .map((p) => `"${p.key.slice(KEY.length)}" (${p.title})`);
               return (
                 "Show the user a small page you write, in a window of its own on their screen: a forecast, a table, a chart, a checklist. " +
-                "Give its HTML: what goes in the body, or a whole document. Inline styles and scripts work, but it has no network at all (no fetch, no outside images or fonts): put the data in the HTML. " +
+                "Give its HTML: what goes in the body, or a whole document. Inline styles and scripts work. It can't fetch anything: put the data in the HTML. " +
+                (sources().length
+                  ? `It may load scripts, styles, images, fonts and media (<script src>, <link>, <img>) from these sources the user allows, and nowhere else: ${sources().join(", ")}. Load a library from there rather than pasting it in. `
+                  : "It can't load anything from the network either (no <script src> from a CDN): the user can allow sources in Settings → Widgets. ") +
+                "Don't paste large encoded data (base64, a minified library) into the HTML: copying a long string by hand goes wrong, and one wrong character breaks it. " +
                 "It starts with the app's look (font, colours, plain tables and buttons), and these CSS variables follow the user's theme: --color-background-primary, --color-background-secondary, --color-text-primary, --color-text-secondary, --color-text-info (the accent colour), --color-border-primary, --font-sans, --font-mono, --border-radius-md. " +
                 'A script in it can send you a message as the user: zataku.send("…"). ' +
                 "Give an id to change it later: showing one with the id of one that is open replaces its content in place. Move or resize it with the panels commands (its panel id is widget:<id>). " +
@@ -174,6 +186,18 @@ export function widgets(opts: WidgetsOptions = {}): Plugin {
             },
           },
           {
+            id: "widgets.sources",
+            title: "Where widgets may load from",
+            description:
+              "The sources the user allows widgets to load scripts, styles, images, fonts and media from (they change them in Settings → Widgets).",
+            agent: true,
+            palette: false,
+            run: () =>
+              sources().length
+                ? `Widgets may load from: ${sources().join(", ")}.`
+                : "Widgets may load nothing from the network: the user hasn't allowed any source.",
+          },
+          {
             id: "widgets.close",
             title: "Close a widget",
             description: "Take a widget off the user's screen; it is forgotten.",
@@ -193,10 +217,79 @@ export function widgets(opts: WidgetsOptions = {}): Plugin {
             },
           },
         ),
+        shell.settings.add({
+          id: "widgets",
+          title: "Widgets",
+          mount: (el) => {
+            const list = h("textarea", {
+              rows: "3",
+              spellcheck: "false",
+              placeholder: "https://cdn.jsdelivr.net\nhttps://unpkg.com",
+              "aria-label": "Where widgets may load from, one per line",
+            });
+            list.value = sources().join("\n");
+            const error = h("p.zt-error", { hidden: true });
+            const saved = h("span.zt-hint", { hidden: true }, "Saved.");
+            const form = h(
+              "form.zt-form",
+              {},
+              h("label", {}, "Widgets may load from (one per line)", list),
+              h("div.zt-row", {}, h("button", { type: "submit" }, "Save"), saved),
+              error,
+              h(
+                "p.zt-hint",
+                {},
+                "Scripts, styles, images, fonts and media, from these origins only (like https://cdn.jsdelivr.net). Widgets still can't fetch data. Empty: nothing from the network.",
+              ),
+            );
+            form.addEventListener("submit", (e) => {
+              e.preventDefault();
+              const lines = list.value
+                .split("\n")
+                .map((l) => l.trim())
+                .filter(Boolean);
+              const bad: string[] = [],
+                good: string[] = [];
+              for (const l of lines) {
+                const o = widgetSource(l);
+                if (o) {
+                  if (!good.includes(o)) good.push(o);
+                } else bad.push(l);
+              }
+              error.hidden = !bad.length;
+              error.textContent = bad.length
+                ? `Not an origin a widget can load from: ${bad.join(", ")} (https://name, or http:// for this machine)`
+                : "";
+              if (bad.length) return;
+              store.set("sources", good);
+              list.value = good.join("\n");
+              saved.hidden = false;
+              setTimeout(() => (saved.hidden = true), 1500);
+              for (const view of views.values()) void view.start(); // the widgets showing, again
+            });
+            el.append(form);
+          },
+        }),
       ];
       return () => offs.forEach((off) => off());
     },
   };
+}
+
+/** A source widgets may load from, as an origin: https, or http on this machine; nothing but the
+ *  origin (no path, no query). null when it isn't one. */
+export function widgetSource(text: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(text.trim());
+  } catch {
+    return null;
+  }
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && local)) return null;
+  if (u.username || u.password || u.search || u.hash || (u.pathname !== "/" && u.pathname !== ""))
+    return null;
+  return u.origin;
 }
 
 function slug(s: string) {

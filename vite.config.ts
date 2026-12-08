@@ -10,13 +10,19 @@ const config = settings as ServerConfig;
 const PORT = Number(process.env.PORT) || config.port || 5273;
 
 const agents = { ...config.acp?.agents };
-// ZATAKU_MOCK_ACP=1: a stand-in agent for the end-to-end test
-if (process.env.ZATAKU_MOCK_ACP)
+// ZATAKU_MOCK_ACP=1: stand-in agents for the end-to-end test (one takes MCP servers only as commands)
+if (process.env.ZATAKU_MOCK_ACP) {
   agents.mock = {
     name: "Mock agent",
     command: process.execPath,
     args: ["tests/mock-acp-agent.mjs"],
   };
+  agents["mock-stdio"] = {
+    name: "Mock agent (stdio MCP)",
+    command: process.execPath,
+    args: ["tests/mock-acp-agent.mjs", "--no-http"],
+  };
+}
 
 export default defineConfig({
   server: { port: PORT, strictPort: true },

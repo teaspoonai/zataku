@@ -4,7 +4,16 @@
   "dir": "../dist",
   "acp": {
     "agents": {
-      "mock": { "name": "Mock agent", "command": "node", "args": ["tests/mock-acp-agent.mjs"] }
+      "mock": {
+        "name": "Mock agent",
+        "command": "node",
+        "args": ["tests/mock-acp-agent.mjs"]
+      },
+      "mock-stdio": {
+        "name": "Mock agent (stdio MCP)",
+        "command": "node",
+        "args": ["tests/mock-acp-agent.mjs", "--no-http"]
+      }
     }
   }
 }

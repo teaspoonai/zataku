@@ -56,6 +56,8 @@ export interface AcpAgentInfo {
   folders?: string[];
   /** the home folder on the server, for a "~" the user types */
   home?: string;
+  /** the app's commands as a stdio MCP server: this command, then the bridge's URL */
+  mcpStdio?: { command: string; args: string[] };
 }
 
 export function acp(opts: AcpOptions = {}): Plugin {
@@ -252,12 +254,22 @@ class AcpAgent implements AgentConnection {
   }
 
   /** the app's commands, for an agent that takes MCP servers over HTTP */
+  /** The app's commands, as an MCP server: over HTTP when the agent takes that, else as the
+   *  relay's command that serves them on stdio (which every ACP agent must take). */
   private mcpServers(): McpServer[] {
     const tools = this.shell.agents.toolServer;
-    this.offeredTools = !!tools && !!this.caps.mcpCapabilities?.http;
-    return this.offeredTools
-      ? [{ type: "http", name: tools!.name, url: tools!.url, headers: [] }]
-      : [];
+    this.offeredTools = false;
+    if (!tools) return [];
+    this.offeredTools = true;
+    if (this.caps.mcpCapabilities?.http)
+      return [{ type: "http", name: tools.name, url: tools.url, headers: [] }];
+    const stdio = this.info.mcpStdio;
+    if (stdio)
+      return [
+        { name: tools.name, command: stdio.command, args: [...stdio.args, tools.url], env: [] },
+      ];
+    this.offeredTools = false;
+    return [];
   }
 
   // ---------------------------------------------------------------- sessions
@@ -536,8 +548,10 @@ class AcpAgent implements AgentConnection {
     const mid = messageId ?? "";
     const c = this.chunking;
     const last = this.messages.at(-1);
-    if (c && c.role === role && c.thought === thought && c.mid === mid && last?.id === c.id) {
-      last.text += text;
+    // the message being streamed is the last one, or the last before the "…"
+    const current = last && (last.id !== this.waiting ? last : this.messages.at(-2));
+    if (c && c.role === role && c.thought === thought && c.mid === mid && current?.id === c.id) {
+      current.text += text;
       this.events.emit("messages", undefined);
       return;
     }
@@ -693,7 +707,7 @@ class AcpAgent implements AgentConnection {
             ? "When it runs, it is given the app's commands as tools if it takes MCP servers."
             : this.offeredTools
               ? "It has the app's commands as tools: it can open, move and resize panels, and switch the theme."
-              : "It doesn't take MCP servers over HTTP, so it doesn't have the app's commands.",
+              : "It isn't given the app's commands: the server has no way to hand them to it.",
       ),
       h(
         "div.zt-row",

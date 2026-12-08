@@ -720,6 +720,12 @@ function mountSettings({ body }: PanelContext, shell: Shell) {
     body.replaceChildren(
       appearance(shell),
       screenSettings(shell),
+      ...shell.settings.list().map((s) => {
+        const slot = h("div.zt-settings-body");
+        const cleanup = s.mount(slot);
+        if (cleanup) cleanups.push(cleanup);
+        return h("section", { "data-settings": s.id }, h("h3", {}, s.title), slot);
+      }),
       ...(agents.length
         ? agents.map((a) => {
             const section = h(
@@ -747,7 +753,11 @@ function mountSettings({ body }: PanelContext, shell: Shell) {
   draw();
   const off = hub.events.on("change", draw),
     offTheme = shell.themes.events.on("change", draw),
-    offScreen = [shell.screen.events.on("sharing", draw), shell.screen.events.on("policy", draw)];
+    offScreen = [
+      shell.screen.events.on("sharing", draw),
+      shell.screen.events.on("policy", draw),
+      shell.settings.events.on("change", draw),
+    ];
   return () => {
     off();
     offTheme();

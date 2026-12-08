@@ -7,10 +7,25 @@ import puppeteer from "puppeteer-core";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import http from "node:http";
 
 const url = process.argv[2] ?? "http://localhost:5273/";
 const chrome = process.env.CHROME ?? "/usr/bin/google-chrome";
 fs.mkdirSync("tests/shots", { recursive: true });
+
+// a stand-in CDN for widgets: a library to load, and data that must not be fetched
+const cdn = http.createServer((req, res) => {
+  const cors = { "access-control-allow-origin": "*" };
+  if (req.url === "/lib.js")
+    res
+      .writeHead(200, { "content-type": "text/javascript", ...cors })
+      .end('window.widgetLib = { greet: () => "hello from the lib" };');
+  else if (req.url === "/data.json")
+    res.writeHead(200, { "content-type": "application/json", ...cors }).end('"secret"');
+  else res.writeHead(404).end();
+});
+await new Promise((r) => cdn.listen(0, "127.0.0.1", r));
+const cdnOrigin = `http://127.0.0.1:${cdn.address().port}`;
 
 const browser = await puppeteer.launch({
   executablePath: chrome,
@@ -24,8 +39,11 @@ const problems = [];
 // a stateless MCP server answers the client's GET (its offer to listen for server messages) with
 // 405, which the client expects and the browser logs anyway
 page.on("console", (m) => {
-  if (m.type() === "error" && !(m.text().includes("405") && m.location().url?.endsWith("/mcp")))
-    problems.push(`console: ${m.text()}`);
+  if (m.type() !== "error") return;
+  if (m.text().includes("405") && m.location().url?.endsWith("/mcp")) return;
+  // the widget sources check is refused by the sandbox on purpose: the browser says so
+  if (m.text().includes(cdnOrigin)) return;
+  problems.push(`console: ${m.text()}`);
 });
 page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
 
@@ -623,6 +641,80 @@ try {
     await ef.$eval("#exact", (e) => e.textContent),
   );
   await run("widgets.close", { id: "exact" });
+
+  // where widgets may load from: the user's list in Settings; fetching stays shut
+  await run("widgets.show", {
+    id: "lib",
+    title: "Lib",
+    html: `<p id="lib">…</p><p id="got">…</p><script src="${cdnOrigin}/lib.js"></script><script>
+      document.getElementById("lib").textContent = window.widgetLib ? widgetLib.greet() : "not loaded";
+      fetch("${cdnOrigin}/data.json").then((r) => r.text()).then(
+        (t) => (document.getElementById("got").textContent = "fetched " + t),
+        () => (document.getElementById("got").textContent = "fetch refused"),
+      );
+    </script>`,
+  });
+  const libText = async (want) => {
+    let last;
+    await until(`the widget to say ${want}`, async () => {
+      const f = await frameWith("#lib");
+      last = await f.$eval(
+        "#lib",
+        (e) => e.textContent + " / " + document.getElementById("got").textContent,
+      );
+      return last === want;
+    }).catch(() => undefined);
+    return last;
+  };
+  let lib = await libText("not loaded / fetch refused");
+  check(
+    "a widget loads nothing from the network unless the user allows it",
+    lib === "not loaded / fetch refused",
+    lib,
+  );
+  await page.evaluate(() => window.zataku.panels.open("settings", { place: "left" }));
+  const sourcesBox = await until("the widgets settings", () =>
+    page.$('textarea[aria-label="Where widgets may load from, one per line"]'),
+  );
+  const saveSources = (text) =>
+    page.evaluate((text) => {
+      const box = document.querySelector(
+        'textarea[aria-label="Where widgets may load from, one per line"]',
+      );
+      box.value = text;
+      box.form.requestSubmit();
+    }, text);
+  await saveSources("ftp://nope.example\nhttps://cdn.example/path");
+  check(
+    "a source that isn't an origin is refused, and said so",
+    await page.evaluate(() =>
+      /Not an origin a widget can load from: ftp:\/\/nope.example, https:\/\/cdn.example\/path/.test(
+        document.querySelector('[data-settings="widgets"] .zt-error').textContent,
+      ),
+    ),
+  );
+  await saveSources(cdnOrigin);
+  lib = await libText("hello from the lib / fetch refused");
+  check(
+    "an allowed source: the widget loads its library from there, and still can't fetch",
+    lib === "hello from the lib / fetch refused",
+    lib,
+  );
+  check(
+    "the agent is told where widgets may load from",
+    (
+      await page.evaluate(() =>
+        window.zataku.commands
+          .list()
+          .find((c) => c.id === "widgets.show")
+          .description(),
+      )
+    ).includes(cdnOrigin) && (await run("widgets.sources")).includes(cdnOrigin),
+  );
+  await saveSources("");
+  await run("widgets.close", { id: "lib" });
+  await page.evaluate(() => window.zataku.panels.close("settings"));
+  void sourcesBox;
   const forecast = where(await run("panels.layout"), "widget:forecast");
   check(
     "at the size it was given",
@@ -961,7 +1053,10 @@ try {
         "the reply",
         async () =>
           (await logText()).includes("Hello from the mock agent.") &&
-          (await page.$$eval(".zt-msg.zt-thought summary", (els) => els.length === 1)),
+          (await page.$$eval(
+            ".zt-msg.zt-thought",
+            (els) => els.length === 1 && els[0].textContent.includes("Thinking about it"),
+          )),
       ),
     );
     await say("plan");
@@ -1059,6 +1154,26 @@ try {
       })),
     );
     await page.evaluate(() => window.zataku.panels.close("widget:mock"));
+    // an agent that takes MCP servers only as commands gets the app's commands all the same
+    await page.evaluate(() => window.zataku.agents.activate("acp:mock-stdio"));
+    await until("the stdio agent", () =>
+      page.evaluate(() => window.zataku.agents.active.status === "connected"),
+    );
+    await page.evaluate(() => window.zataku.panels.close("settings"));
+    await say("open settings");
+    check(
+      "acp: an agent without HTTP MCP works the panels through the bridge on stdio",
+      await until(
+        "settings open",
+        async () =>
+          (await logText()).includes("The app said: The Settings panel is open (left).") &&
+          (await page.evaluate(() => !!window.zataku.panels.get("settings"))),
+      ),
+    );
+    await page.evaluate(() => window.zataku.agents.activate("acp:mock"));
+    await until("the mock agent again", () =>
+      page.evaluate(() => window.zataku.agents.active.status === "connected"),
+    );
     await say("layout");
     check(
       "acp: it can read the layout",
@@ -1179,6 +1294,7 @@ try {
   check(e.message, false);
   await page.screenshot({ path: "tests/shots/failure.png" }).catch(() => {});
 }
+cdn.close();
 for (const p of problems) console.log(`  ${p}`);
 check("no console errors", problems.length === 0);
 await browser.close();

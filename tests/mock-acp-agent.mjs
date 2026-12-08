@@ -1,6 +1,6 @@
 // A stand-in ACP agent for the end-to-end test of the ACP plugin, over stdio as a real one runs.
 // It does what a turn can hold, depending on what it is told:
-//   "hello"            thinks, then a reply streamed in two chunks
+//   "hello"            thinks (a word at a time), then a reply streamed in two chunks
 //   "plan"             a plan, a tool call that runs and finishes, the plan done, "Done."
 //   "ask"              a tool call it asks permission for; replies with the answer
 //   "slow"             streams until it is cancelled
@@ -19,6 +19,10 @@ import os from "node:os";
 import path from "node:path";
 import { agent, methods, ndJsonStream, PROTOCOL_VERSION } from "@agentclientprotocol/sdk";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+
+// --no-http: it takes MCP servers only as commands to run, as some agents do (Hermes)
+const HTTP = !process.argv.includes("--no-http");
 
 const STATE = process.env.ZATAKU_MOCK_ACP_STATE ?? path.join(os.tmpdir(), "zataku-mock-acp.json");
 const load = () => {
@@ -52,7 +56,7 @@ const app = agent({ name: "mock-acp-agent" })
     protocolVersion: PROTOCOL_VERSION,
     agentCapabilities: {
       loadSession: true,
-      mcpCapabilities: { http: true },
+      mcpCapabilities: { http: HTTP },
       sessionCapabilities: { list: {} },
     },
     agentInfo: { name: "mock-acp-agent", title: "Mock agent", version: "1.0.0" },
@@ -111,10 +115,15 @@ const app = agent({ name: "mock-acp-agent" })
     }
     /** the app's command, through the MCP server it gave: its text, or all of what came back */
     const tools = async (call, whole = false) => {
-      const server = (servers.get(sessionId) ?? []).find((x) => x.type === "http");
+      const given = servers.get(sessionId) ?? [];
+      const server = given.find((x) => (HTTP ? x.type === "http" : x.command));
       if (!server) return "(I wasn't given the app's tools)";
       const mcp = new Client({ name: "mock-acp-agent", version: "1.0.0" });
-      await mcp.connect(new StreamableHTTPClientTransport(new URL(server.url)));
+      await mcp.connect(
+        HTTP
+          ? new StreamableHTTPClientTransport(new URL(server.url))
+          : new StdioClientTransport({ command: server.command, args: server.args }),
+      );
       try {
         const r = await mcp.callTool({ name: "run_command", arguments: call });
         return whole ? r.content : r.content.map((c) => c.text ?? "").join("");
@@ -229,10 +238,12 @@ const app = agent({ name: "mock-acp-agent" })
       } else if (lower.includes("context")) {
         await text(`Context: ${blocks.length > 1 ? blocks.slice(0, -1).join(" ") : "none"}`);
       } else {
-        await send({
-          sessionUpdate: "agent_thought_chunk",
-          content: { type: "text", text: "Thinking about it" },
-        });
+        // thinking streamed a word at a time, as Hermes does: one thought in the log all the same
+        for (const word of ["Thinking", " about", " it"])
+          await send({
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: word },
+          });
         await text("Hello from ");
         await text("the mock agent.");
       }
