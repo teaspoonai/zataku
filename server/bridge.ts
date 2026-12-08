@@ -34,7 +34,10 @@ interface Page {
   commands: CommandInfo[];
 }
 
-const RUN_TIMEOUT_MS = 20_000;
+// long enough for the user to answer, when a command asks them first (a screenshot)
+const RUN_TIMEOUT_MS = 120_000;
+// a result can be a picture
+const RESULT_LIMIT = 12 * 1024 * 1024;
 const PAGE_ID = /^[A-Za-z0-9-]{8,64}$/;
 
 export function commandBridge() {
@@ -106,6 +109,16 @@ export function commandBridge() {
           },
         );
         if (!outcome.ok) return text(outcome.error ?? "It failed.", true);
+        // a command that answers with a picture: {type: "image", data, mimeType, text?}
+        const r = outcome.result as
+          { type?: unknown; data?: unknown; mimeType?: unknown; text?: unknown } | null | undefined;
+        if (r && r.type === "image" && typeof r.data === "string" && typeof r.mimeType === "string")
+          return {
+            content: [
+              { type: "image" as const, data: r.data, mimeType: r.mimeType },
+              ...(typeof r.text === "string" ? [{ type: "text" as const, text: r.text }] : []),
+            ],
+          };
         return text(
           typeof outcome.result === "string"
             ? outcome.result
@@ -127,12 +140,12 @@ export function commandBridge() {
   const mcp = (request: Request) =>
     handlerFor(new URL(request.url).searchParams.get("page")).fetch(request);
 
-  const body = async (req: IncomingMessage) => {
+  const body = async (req: IncomingMessage, limit = 256 * 1024) => {
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const c of req) {
       size += (c as Buffer).length;
-      if (size > 256 * 1024) throw new Error("too large");
+      if (size > limit) throw new Error("too large");
       chunks.push(c as Buffer);
     }
     return JSON.parse(Buffer.concat(chunks).toString("utf8") || "null");
@@ -178,7 +191,7 @@ export function commandBridge() {
       }
       if (req.method === "POST" && url.pathname === "/result") {
         const done = calls.get(url.searchParams.get("call") ?? "");
-        const outcome = await body(req);
+        const outcome = await body(req, RESULT_LIMIT);
         if (!done) {
           res.writeHead(404).end();
           return;

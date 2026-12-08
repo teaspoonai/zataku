@@ -143,6 +143,7 @@ describe("panel commands", () => {
       "panels.resize",
       "panels.focus",
       "panels.expand",
+      "screen.capture",
     ]);
   });
 });

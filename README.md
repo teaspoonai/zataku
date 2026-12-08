@@ -14,6 +14,8 @@ they all need, and nothing about what the app itself is:
   picks or loads one, the agent can switch, and MCP Apps are given the same colours.
 - **Widgets**: the agent writes a small page (a forecast, a table, a checklist) and it shows in a
   window of its own, sandboxed, in the app's theme, and is there again after a reload.
+- **Screenshots for the agent**: it can see the whole app, the backdrop or a panel, when the user
+  lets it.
 - **A backdrop** behind it all, left empty for the app: a 3D stage, a video, a canvas, or nothing.
 
 Agents are plugins. Three are included: **OpenClaw** (a gateway over WebSocket), **ACP agents**
@@ -31,7 +33,7 @@ Plain TypeScript and the DOM; no UI framework. Vite for development.
 
 **Contents:** [Try it](#try-it) · [How it fits together](#how-it-fits-together) ·
 [A plugin](#a-plugin) · [Where panels go](#where-panels-go) · [Themes](#themes) ·
-[Commands](#commands) · [Widgets](#widgets) · [An agent](#an-agent) · [Apps](#apps) ·
+[Commands](#commands) · [Widgets](#widgets) · [Screenshots](#screenshots) · [An agent](#an-agent) · [Apps](#apps) ·
 [ACP agents](#acp-agents) · [Running it](#running-it) ·
 [OpenClaw](#openclaw) · [Tests](#tests) · [Status](#status) · [Built with](#built-with)
 
@@ -230,17 +232,18 @@ and to reset the layout. The palette lists the commands that need no arguments.
 description the palette shows are what the agent reads. Out of the box the agent has the desk
 and the theme; nothing else is exposed unless a plugin says so:
 
-| Command                                                     | What the agent can do                                                                          |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `panels.layout`                                             | read where each open panel is and how big, which is in front, the free area                    |
-| `panels.open {panel, place?}`                               | open a panel, or move any open one (an app's window, a widget): docked on an edge, or floating |
-| `panels.close {panel}`                                      | close one                                                                                      |
-| `panels.resize {panel, width?, height?}`                    | resize one (docked: across its edge; floating: either way); the others keep theirs             |
-| `panels.focus {panel}`                                      | bring one to the front                                                                         |
-| `panels.expand {panel, expanded?}`                          | let one fill the screen, or put it back                                                        |
-| `theme.set {theme}`                                         | switch the theme                                                                               |
-| `widgets.show {html, title?, id?, place?, width?, height?}` | show a page it writes; the same id replaces it in place                                        |
-| `widgets.close {id}`                                        | take one away                                                                                  |
+| Command                                                     | What the agent can do                                                                                 |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `panels.layout`                                             | read where each open panel is and how big, which is in front, the free area                           |
+| `panels.open {panel, place?}`                               | open a panel, or move any open one (an app's window, a widget): docked on an edge, or floating        |
+| `panels.close {panel}`                                      | close one                                                                                             |
+| `panels.resize {panel, width?, height?}`                    | resize one (docked: across its edge; floating: either way); the others keep theirs                    |
+| `panels.focus {panel}`                                      | bring one to the front                                                                                |
+| `panels.expand {panel, expanded?}`                          | let one fill the screen, or put it back                                                               |
+| `theme.set {theme}`                                         | switch the theme                                                                                      |
+| `widgets.show {html, title?, id?, place?, width?, height?}` | show a page it writes; the same id replaces it in place                                               |
+| `screen.capture {target?}`                                  | see the app, the backdrop or a panel (as a picture), if the user allows ([Screenshots](#screenshots)) |
+| `widgets.close {id}`                                        | take one away                                                                                         |
 
 `/zataku/mcp` acts on the page that connected last; `/zataku/mcp?page=<id>` on one page only, and
 that is the address the app hands to an agent it starts itself (an ACP agent), as
@@ -274,6 +277,27 @@ and plain styles for text, tables and buttons. A script in it can send the agent
 user (`zataku.send("…")`). Widgets are kept in the browser's storage and come back where they were
 after a reload; closing one forgets it. Its panel id is `widget:<id>`, so the panel commands move
 and resize it.
+
+### Screenshots
+
+The agent can look: `screen.capture {target}` gives it a picture of the whole app (`"app"`), the
+backdrop (`"backdrop"`), or an open panel (its id), scaled to fit 1280 pixels, as an MCP image.
+A browser makes a page work for a picture of itself, so there are three ways, tried in turn:
+
+1. **Its own picture.** A backdrop registers one (`shell.screen.setBackdrop(() => …)`: a 3D stage
+   renders its frame), and a panel type can have `capture(panel)`. Exact, and only that thing.
+2. **The shared tab.** When the user has shared the tab (Settings, or when asked), the real pixels,
+   apps and widgets included, cropped to the target. The browser asks once and shows that the tab
+   is shared until it is stopped.
+3. **The page drawn again** ([modern-screenshot](https://github.com/qq15725/modern-screenshot)),
+   with no prompt. What runs in another origin's frame (an MCP App, a widget) comes out blank, and
+   the agent is told so.
+
+Whether the agent may is the user's setting (Settings → Screen): **ask each time** (the
+default), allow, or never. Asking puts the question under the chat (Allow / Allow, and share the
+tab / Always allow / Don't allow), and a panel that was captured flashes, so it is never done
+unseen. `shell.questions.ask()` is how the app asks the user anything of its own; the chat shows
+the questions. In the chat, pictures a tool gave back show with it.
 
 ### An agent
 
@@ -448,16 +472,19 @@ come back after a reload; an app opens from a tool call, loads through the sandb
 its server, and keeps running as its panel moves; commands run from the palette and as an agent's
 tools; the agent reads the layout and moves, resizes, focuses and expands panels; a widget shows
 in the sandbox in the app's look, is replaced in place, sends the agent a message, and comes back
-after a reload where it was; themes change and a VS Code theme file loads. With `ZATAKU_MOCK_GATEWAY` it also runs the OpenClaw plugin against a
+after a reload where it was; screenshots are asked for, refused and allowed, come from a backdrop's
+own picture, the page, and the shared tab (a widget's colour shows only there), and arrive through
+the bridge as an MCP image; themes change and a VS Code theme file loads. With `ZATAKU_MOCK_GATEWAY` it also runs the OpenClaw plugin against a
 stand-in gateway (`tests/mock-gateway.ts`), and with `ZATAKU_MOCK_ACP` the ACP plugin against a
 stand-in agent the relay starts (`tests/mock-acp-agent.mjs`): a streamed turn with its thinking, a
 plan and a tool call, a question answered, Stop, desk notes reaching the agent, the agent opening
-a panel and making a widget through the app's commands, and the session coming back after a reload.
+a panel, making a widget and taking a screenshot through the app's commands, and the session coming
+back after a reload.
 
 ## Status
 
 Working and tested: the shell, panels, themes, commands and the palette, the command bridge (driven
-from the MCP bench and from an ACP agent), desk notes, widgets, the chat, the MCP Apps host, the MCP bench,
+from the MCP bench and from an ACP agent), desk notes, widgets, screenshots, the chat, the MCP Apps host, the MCP bench,
 the ACP relay and plugin (against the stand-in agent, and by hand with Claude Code through its
 adapter: it took the app's commands, asked before using one, and opened a panel).
 
@@ -482,6 +509,7 @@ Not built yet:
 - [Dockview](https://dockview.dev) lays out the desk.
 - The [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) and
   [`@modelcontextprotocol/ext-apps`](https://github.com/modelcontextprotocol/ext-apps) speak MCP and host MCP Apps.
+- [modern-screenshot](https://github.com/qq15725/modern-screenshot) draws the page for screenshots.
 - [markdown-it](https://github.com/markdown-it/markdown-it) and [DOMPurify](https://github.com/cure53/DOMPurify) render replies.
 - The [ACP TypeScript SDK](https://github.com/agentclientprotocol/typescript-sdk) (Apache-2.0) speaks
   ACP; [ws](https://github.com/websockets/ws) carries it on the server.

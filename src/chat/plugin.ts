@@ -25,7 +25,15 @@ export function chat(opts: ChatOptions = {}): Plugin {
     id: "chat",
     setup(shell) {
       const apps = new AppViews(shell);
+      // the app's own questions show under the chat's log: the chat opens for one
+      const offQuestions = shell.questions.showing();
+      const offAsked = shell.questions.events.on("change", () => {
+        if (shell.questions.list().length && !shell.panels.get(CHAT_PANEL))
+          shell.panels.open(CHAT_PANEL);
+      });
       const offs = [
+        offQuestions,
+        offAsked,
         shell.panels.register({
           id: CHAT_PANEL,
           title: "Chat",
@@ -177,7 +185,33 @@ function mountChat({ panel, body }: PanelContext, shell: Shell, apps: AppViews, 
   panel.slot.append(agentSelect, sessionButton);
   const newSession = panel.addTool("＋", "New session", () => void startSession());
   body.classList.add("zt-chat");
-  body.append(sessionMenu, log, status, form);
+  const asks = h("div.zt-host-asks", { hidden: true });
+  body.append(sessionMenu, log, asks, status, form);
+  const drawAsks = () => {
+    const qs = shell.questions.list();
+    asks.hidden = !qs.length;
+    asks.replaceChildren(
+      ...qs.map((q) =>
+        h(
+          "div.zt-msg.zt-ask",
+          { role: "alertdialog", "aria-label": q.text },
+          h("div.zt-ask-text", {}, q.text),
+          h(
+            "div.zt-row",
+            {},
+            ...q.options.map((o) =>
+              h(
+                o.kind === "allow" ? "button.zt-primary" : "button",
+                { type: "button", onclick: () => shell.questions.answer(q.id, o.id) },
+                o.label,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (qs.length) log.scrollTop = log.scrollHeight;
+  };
 
   const rows = new Map<string, { el: HTMLElement; drawn: string }>();
   let sessions: SessionInfo[] = [];
@@ -396,6 +430,7 @@ function mountChat({ panel, body }: PanelContext, shell: Shell, apps: AppViews, 
         m.tool,
         m.plan,
         m.ask,
+        m.images?.length,
       ]);
       if (row.drawn !== sig) {
         row.drawn = sig;
@@ -443,6 +478,7 @@ function mountChat({ panel, body }: PanelContext, shell: Shell, apps: AppViews, 
     fill(
       el,
       text,
+      m.images?.length ? pictures(m.images) : null,
       m.voice ? h("span.zt-msg-tag", { title: "Said aloud" }, "🎙") : null,
       m.error ? h("div.zt-msg-error", {}, m.error) : null,
     );
@@ -519,7 +555,9 @@ function mountChat({ panel, body }: PanelContext, shell: Shell, apps: AppViews, 
       }) ?? (() => {});
   };
   watchSessions();
+  drawAsks();
   const offs = [
+    shell.questions.events.on("change", drawAsks),
     hub.events.on("update", draw),
     hub.events.on("change", () => {
       watchSessions();
@@ -534,6 +572,17 @@ function mountChat({ panel, body }: PanelContext, shell: Shell, apps: AppViews, 
     apps.onChange = () => {};
     apps.keep(new Set());
   };
+}
+
+/** pictures in a message: data: URLs of images only, so nothing loads from elsewhere */
+function pictures(srcs: string[]) {
+  return h(
+    "div.zt-msg-images",
+    {},
+    ...srcs
+      .filter((s) => /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(s))
+      .map((src) => h("img", { src, alt: "A picture", loading: "lazy" })),
+  );
 }
 
 /** what the agent does besides talking: its thinking, its tool calls, its plan, its questions */
@@ -558,6 +607,7 @@ function drawActivity(el: HTMLElement, m: Message, agent: AgentConnection) {
       t.paths?.length ? h("div.zt-tool-paths", {}, t.paths.join("\n")) : null,
       t.input ? h("pre.zt-tool-input", {}, t.input) : null,
       t.output ? h("pre.zt-tool-output", {}, t.output) : null,
+      t.images?.length ? pictures(t.images) : null,
     ].filter(Boolean) as HTMLElement[];
     const head = [
       h("span.zt-tool-mark", { "aria-hidden": "true" }, TOOL_MARK[t.status]),
@@ -669,6 +719,7 @@ function mountSettings({ body }: PanelContext, shell: Shell) {
     body.classList.add("zt-settings");
     body.replaceChildren(
       appearance(shell),
+      screenSettings(shell),
       ...(agents.length
         ? agents.map((a) => {
             const section = h(
@@ -695,12 +746,66 @@ function mountSettings({ body }: PanelContext, shell: Shell) {
   };
   draw();
   const off = hub.events.on("change", draw),
-    offTheme = shell.themes.events.on("change", draw);
+    offTheme = shell.themes.events.on("change", draw),
+    offScreen = [shell.screen.events.on("sharing", draw), shell.screen.events.on("policy", draw)];
   return () => {
     off();
     offTheme();
+    offScreen.forEach((f) => f());
     cleanups.forEach((fn) => fn());
   };
+}
+
+/** Settings: whether the agent may take screenshots, and sharing the tab for them */
+function screenSettings(shell: Shell): HTMLElement {
+  const screen = shell.screen;
+  const policy = h(
+    "select",
+    {
+      "aria-label": "Screenshots for the agent",
+      onchange: () => screen.setPolicy(policy.value as "ask" | "allow" | "never"),
+    },
+    ...(
+      [
+        ["ask", "Ask me each time"],
+        ["allow", "Allow"],
+        ["never", "Never"],
+      ] as const
+    ).map(([v, label]) => h("option", { value: v, selected: screen.policy === v }, label)),
+  );
+  const error = h("p.zt-error", { hidden: true });
+  const share = screen.canShare
+    ? h(
+        "button",
+        {
+          type: "button",
+          onclick: () => {
+            if (screen.sharing) screen.stopSharing();
+            else
+              void screen.shareTab().catch((e) => {
+                error.textContent = errorText(e);
+                error.hidden = false;
+              });
+          },
+        },
+        screen.sharing ? "Stop sharing the tab" : "Share this tab",
+      )
+    : null;
+  return h(
+    "section.zt-screen",
+    {},
+    h("h3", {}, "Screen"),
+    h("label", {}, "The agent may take screenshots", policy),
+    share ? h("div.zt-row", {}, share) : null,
+    error,
+    h(
+      "p.zt-hint",
+      {},
+      screen.sharing
+        ? "This tab is shared: screenshots show apps and widgets too."
+        : "Without the tab shared, apps and widgets show blank in screenshots. Sharing lasts until you stop it or close the page.",
+    ),
+  );
 }
 
 /** Settings: the theme in use, and a VS Code theme file to add */

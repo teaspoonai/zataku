@@ -571,8 +571,15 @@ class AcpAgent implements AgentConnection {
     if (u.kind) t.kind = u.kind;
     if (u.status) t.status = TOOL_STATUS[u.status];
     if (u.rawInput !== undefined && u.rawInput !== null) t.input = asText(u.rawInput);
-    if (u.content?.length) t.output = toolOutput(u.content);
-    else if (u.rawOutput !== undefined && u.rawOutput !== null && !t.output)
+    if (u.content?.length) {
+      t.output = toolOutput(u.content);
+      const images = u.content.flatMap((c) =>
+        c.type === "content" && c.content.type === "image"
+          ? [`data:${c.content.mimeType};base64,${c.content.data}`]
+          : [],
+      );
+      if (images.length) t.images = images;
+    } else if (u.rawOutput !== undefined && u.rawOutput !== null && !t.output)
       t.output = asText(u.rawOutput);
     if (u.locations?.length)
       t.paths = u.locations.map((l) => (l.line ? `${l.path}:${l.line}` : l.path));

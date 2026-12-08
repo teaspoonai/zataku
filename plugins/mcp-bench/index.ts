@@ -250,15 +250,23 @@ class BenchAgent implements AgentConnection {
       };
       this.push({ role: "assistant", text: "", app });
     }
-    const text = (result.content ?? [])
-      .map((c) => {
-        const b = c as { type?: string; text?: string };
-        return b.type === "text" ? (b.text ?? "") : `[${b.type}]`;
-      })
+    const blocks = (result.content ?? []) as {
+      type?: string;
+      text?: string;
+      data?: string;
+      mimeType?: string;
+    }[];
+    const images = blocks
+      .filter((b) => b.type === "image" && b.data && b.mimeType?.startsWith("image/"))
+      .map((b) => `data:${b.mimeType};base64,${b.data}`);
+    const text = blocks
+      .filter((b) => !(b.type === "image" && b.data))
+      .map((b) => (b.type === "text" ? (b.text ?? "") : `[${b.type}]`))
       .join("\n");
     this.push({
       role: "assistant",
-      text: text || "(no text in the result)",
+      text: text || (images.length ? "" : "(no text in the result)"),
+      ...(images.length ? { images } : {}),
       ...(result.isError ? { error: "The tool reported an error." } : {}),
     });
   }

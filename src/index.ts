@@ -40,6 +40,8 @@ export { renderMarkdown } from "./chat/markdown";
 
 export { agentCommands, type AgentCommandsOptions } from "./bridge/plugin";
 export { widgets, WIDGET_PANEL, type WidgetsOptions } from "./widgets/plugin";
+export { ScreenCapture, type Shot, type ScreenPolicy, type CaptureSource } from "./capture/screen";
+export { Questions, type HostQuestion } from "./core/questions";
 export { ThemeManager, SYSTEM, type ThemeChoice } from "./theme/manager";
 export { fromVSCode, ThemeError } from "./theme/vscode";
 export type { Theme, ThemeColors } from "./theme/types";

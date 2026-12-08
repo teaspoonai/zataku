@@ -7,6 +7,8 @@ import { AgentHub } from "../agent/hub";
 import { CommandRegistry } from "./commands";
 import { mountPalette } from "./palette";
 import { ThemeManager } from "../theme/manager";
+import { Questions } from "./questions";
+import { ScreenCapture } from "../capture/screen";
 
 // The shell: what every app built on this has. A root element with three layers,
 //   backdrop   whatever the app shows behind everything (a 3D stage, a video, nothing)
@@ -47,6 +49,10 @@ export class Shell {
   readonly panels: PanelManager;
   readonly agents: AgentHub;
   readonly themes: ThemeManager;
+  /** questions the app asks the user (the chat shows them) */
+  readonly questions = new Questions();
+  /** screenshots, for the agent */
+  readonly screen: ScreenCapture;
   readonly backdrop: HTMLElement;
   readonly desk: HTMLElement;
   readonly dock: HTMLElement;
@@ -67,6 +73,7 @@ export class Shell {
     root.replaceChildren(this.backdrop, this.desk, this.dock);
     this.panels = new PanelManager(this, this.desk, this.store.scope("panels"));
     this.agents = new AgentHub(this.store.scope("agents"));
+    this.screen = new ScreenCapture(this, this.store.scope("screen"));
     mountDock(this.dock, this.panels);
     mountPalette(root, this.commands);
     // keys reach commands wherever the focus is inside the app (not inside an app's frame: that is

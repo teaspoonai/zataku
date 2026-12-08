@@ -10,6 +10,7 @@
 //   "layout"           asks the app for its layout, and replies with it
 //   "widget"           shows a widget (widgets.show)
 //   "where"            says the folder its session works in
+//   "screenshot"       takes a picture of the chat (screen.capture), and says what it got
 // Sessions are kept in a file, so one comes back (session/load, session/list) after the page is
 // reloaded and this process started again.
 import { Readable, Writable } from "node:stream";
@@ -108,14 +109,15 @@ const app = agent({ name: "mock-acp-agent" })
       s.title = `Mock: ${said.slice(0, 30)}`;
       await send({ sessionUpdate: "session_info_update", title: s.title }, false);
     }
-    const tools = async (call) => {
+    /** the app's command, through the MCP server it gave: its text, or all of what came back */
+    const tools = async (call, whole = false) => {
       const server = (servers.get(sessionId) ?? []).find((x) => x.type === "http");
       if (!server) return "(I wasn't given the app's tools)";
       const mcp = new Client({ name: "mock-acp-agent", version: "1.0.0" });
       await mcp.connect(new StreamableHTTPClientTransport(new URL(server.url)));
       try {
         const r = await mcp.callTool({ name: "run_command", arguments: call });
-        return r.content.map((c) => c.text ?? "").join("");
+        return whole ? r.content : r.content.map((c) => c.text ?? "").join("");
       } finally {
         await mcp.close();
       }
@@ -138,6 +140,23 @@ const app = agent({ name: "mock-acp-agent" })
           status: "completed",
         });
         await text(`The app said: ${out}`);
+      } else if (lower.includes("screenshot")) {
+        // what an agent that looks gets: the picture, shown with its tool call
+        const content = await tools({ id: "screen.capture", args: { target: "chat" } }, true);
+        const image = content.find((c) => c.type === "image");
+        await send({
+          sessionUpdate: "tool_call",
+          toolCallId: "t-shot",
+          title: "Look at the chat",
+          kind: "read",
+          status: "completed",
+          content: content.map((c) => ({ type: "content", content: c })),
+        });
+        await text(
+          image
+            ? `I saw a ${image.mimeType} of ${image.data.length} characters: ${content.find((c) => c.type === "text")?.text}`
+            : `No picture: ${content.map((c) => c.text ?? "").join("")}`,
+        );
       } else if (lower.includes("where")) {
         await text(`I work in ${s.cwd}`);
       } else if (lower.includes("widget")) {

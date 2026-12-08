@@ -15,7 +15,8 @@ fs.mkdirSync("tests/shots", { recursive: true });
 const browser = await puppeteer.launch({
   executablePath: chrome,
   headless: "new",
-  args: ["--window-size=1280,800"],
+  // sharing the tab (screenshots) is accepted without a person to click
+  args: ["--window-size=1280,800", "--auto-accept-this-tab-capture"],
   defaultViewport: { width: 1280, height: 800 },
 });
 const page = await browser.newPage();
@@ -600,6 +601,28 @@ try {
   const rgbOf = (hex) =>
     `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
   check("with the app's look", widgetBg === rgbOf(surface), `${widgetBg} vs ${surface}`);
+  // what the agent writes arrives exactly: "+" stays "+" (base64, a+b in a script)
+  const exact = "1+1 a+b QUJD+/w== %2B &amp;";
+  // through the bridge, as an agent's tool call: MCP, then the page's event stream
+  await page.evaluate(
+    (call) => window.zataku.agents.active.send(`run_command ${JSON.stringify(call)}`),
+    {
+      id: "widgets.show",
+      args: {
+        id: "exact",
+        title: "Exact",
+        html: `<p id="exact">${exact}</p><script>document.getElementById("exact").dataset.sum = String(1+1);</script>`,
+      },
+    },
+  );
+  const ef = await frameWith("#exact");
+  check(
+    "a widget's HTML arrives exactly as written",
+    (await ef.$eval("#exact", (e) => [e.textContent, e.dataset.sum].join("|"))) ===
+      "1+1 a+b QUJD+/w== %2B &|2",
+    await ef.$eval("#exact", (e) => e.textContent),
+  );
+  await run("widgets.close", { id: "exact" });
   const forecast = where(await run("panels.layout"), "widget:forecast");
   check(
     "at the size it was given",
@@ -644,6 +667,123 @@ try {
       ),
     ),
   );
+
+  // screenshots: the user says if the agent may; the panel's own picture, the page drawn again,
+  // or the shared tab
+  /** the colour at (fx, fy) of a picture, as fractions of its size */
+  const colourAt = (data, fx = 0.5, fy = 0.5) =>
+    page.evaluate(
+      async (data, fx, fy) => {
+        const img = new Image();
+        img.src = `data:image/jpeg;base64,${data}`;
+        await img.decode();
+        const c = document.createElement("canvas");
+        c.width = img.width;
+        c.height = img.height;
+        const g = c.getContext("2d");
+        g.drawImage(img, 0, 0);
+        return [
+          ...g.getImageData(Math.floor(img.width * fx), Math.floor(img.height * fy), 1, 1).data,
+        ].slice(0, 3);
+      },
+      data,
+      fx,
+      fy,
+    );
+  const greenish = ([r, g, b]) => g > 150 && r < 90 && b < 90;
+  const tryRun = (id, args) =>
+    run(id, args).then(
+      (r) => r,
+      (e) => ({ error: e.message }),
+    );
+  const answerAsk = (label) =>
+    until(`the question (${label})`, () =>
+      page.evaluate((label) => {
+        const b = [...document.querySelectorAll(".zt-host-asks button")].find(
+          (x) => x.textContent === label,
+        );
+        b?.click();
+        return !!b;
+      }, label),
+    );
+  let asked = tryRun("screen.capture", { target: "chat" });
+  await answerAsk("Don't allow");
+  check(
+    "screen.capture asks the user first, and a no is a no",
+    /didn't let you see/.test((await asked).error ?? ""),
+    JSON.stringify(await asked).slice(0, 120),
+  );
+  asked = tryRun("screen.capture", { target: "chat" });
+  await answerAsk("Allow");
+  const chatShot = await asked;
+  check(
+    "allowed, it gives the agent a picture of the panel",
+    chatShot.type === "image" &&
+      chatShot.mimeType === "image/jpeg" &&
+      /Chat panel, 400×800, drawn from the page/.test(chatShot.text),
+    chatShot.text,
+  );
+  await run("widgets.show", {
+    id: "green",
+    title: "Green",
+    html: '<div style="position:fixed;inset:0;background:#00c000"></div>',
+  });
+  await frameWith("div");
+  await page.evaluate(() => window.zataku.screen.setPolicy("allow"));
+  const blankShot = await run("screen.capture", { target: "widget:green" });
+  check(
+    "a widget drawn from the page is blank, and the agent is told why",
+    !greenish(await colourAt(blankShot.data)) && /show blank/.test(blankShot.text),
+    blankShot.text,
+  );
+  await page.evaluate(() => window.zataku.screen.setPolicy("ask"));
+  asked = tryRun("screen.capture", { target: "widget:green" });
+  await answerAsk("Allow, and share the tab");
+  const tabShot = await asked;
+  check(
+    "shared, the tab shows what is in frames too",
+    /from the shared tab/.test(tabShot.text ?? "") && greenish(await colourAt(tabShot.data)),
+    `${tabShot.text} ${JSON.stringify(await colourAt(tabShot.data))}`,
+  );
+  await page.evaluate(() => window.zataku.screen.stopSharing());
+  await run("widgets.close", { id: "green" });
+  await page.evaluate(() => {
+    window.zataku.screen.setPolicy("allow");
+    window.__offBackdrop = window.zataku.screen.setBackdrop(async () => {
+      const c = document.createElement("canvas");
+      c.width = 320;
+      c.height = 200;
+      const g = c.getContext("2d");
+      g.fillStyle = "#00c000";
+      g.fillRect(0, 0, 320, 200);
+      return c;
+    });
+  });
+  const backShot = await run("screen.capture", { target: "backdrop" });
+  check(
+    "a backdrop gives its own picture",
+    /320×200/.test(backShot.text) &&
+      greenish(await colourAt(backShot.data)) &&
+      /as it draws itself/.test(backShot.text),
+    `${backShot.text} ${JSON.stringify(await colourAt(backShot.data))}`,
+  );
+  await page.evaluate(() => window.__offBackdrop());
+  await say('run_command {"id": "screen.capture", "args": {"target": "app"}}');
+  check(
+    "through the bridge it is an MCP image, and the chat shows it",
+    await until("the picture", () =>
+      page.$eval(
+        ".zt-chat-log",
+        (e) => !!e.querySelector('.zt-msg-images img[src^="data:image/jpeg;base64,"]'),
+      ),
+    ),
+  );
+  await page.evaluate(() => window.zataku.screen.setPolicy("never"));
+  check(
+    "never: the agent isn't offered it",
+    /isn't available/.test((await tryRun("screen.capture", {})).error ?? ""),
+  );
+  await page.evaluate(() => window.zataku.screen.setPolicy("allow"));
 
   // themes: the agent changes it, a running app follows, a VS Code theme file loads and is remembered
   await say('show_counter {"start": 1}');
@@ -898,6 +1038,17 @@ try {
     check(
       "and what it did itself isn't told back to it",
       (await page.$$eval(".zt-msg.zt-note", (els) => els.length)) === notesBefore,
+    );
+    await say("take a screenshot");
+    check(
+      "acp: a picture reaches the agent, and shows on its tool call",
+      await until(
+        "the picture",
+        async () =>
+          /I saw a image\/jpeg of \d+ characters: A picture of the Chat panel/.test(
+            await logText(),
+          ) && !!(await page.$('.zt-msg.zt-tool .zt-msg-images img[src^="data:image/jpeg"]')),
+      ),
     );
     await say("make a widget");
     check(

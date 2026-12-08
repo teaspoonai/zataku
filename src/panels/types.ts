@@ -26,6 +26,9 @@ export interface PanelType<P = unknown> {
   /** instances come back where they were after a reload, like dock panels do. Their mount gets
    *  no params then: it finds what to show by the panel's key (and closes it if that is gone). */
   restores?: boolean;
+  /** its own picture, for screenshots (a canvas it renders, say); without one it is drawn from
+   *  the page, or cropped from the shared tab */
+  capture?(panel: Panel): Promise<CanvasImageSource | Blob>;
   /** build the panel's content into `ctx.body`; the returned function runs when it closes */
   mount(ctx: PanelContext<P>): void | (() => void);
 }

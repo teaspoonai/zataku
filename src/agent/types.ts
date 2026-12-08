@@ -35,6 +35,8 @@ export interface ToolActivity {
   output?: string | undefined;
   /** the files it touched */
   paths?: string[] | undefined;
+  /** pictures it gave back, as data: URLs */
+  images?: string[] | undefined;
 }
 
 /** One step of the agent's plan. */
@@ -72,6 +74,8 @@ export interface Message {
   plan?: PlanStep[];
   /** a question for the user in place of text: answered with AgentConnection.answer */
   ask?: Question;
+  /** pictures with the text, as data: URLs (a screenshot a tool gave back) */
+  images?: string[];
   /** when it was written, ms */
   at?: number | undefined;
 }
