@@ -18,13 +18,29 @@ export interface Command {
   input?: { type: "object"; properties: Record<string, unknown>; required?: string[] };
   /** the agent may run it */
   agent?: boolean;
+  /** false: not in the palette (something only the agent asks, such as a description) */
+  palette?: boolean;
   /** false: not offered now (hidden from the palette, refused when run) */
   enabled?: () => boolean;
   run(args: Record<string, unknown>): unknown | Promise<unknown>;
 }
 
+export interface CommandEvents extends Record<string, unknown> {
+  /** a command was registered or removed */
+  change: void;
+  /** a command starts to run; `by` says who asked ("agent" when it came through the bridge) */
+  run: { id: string; by: string };
+  /** it finished (or failed) */
+  ran: { id: string; by: string; ok: boolean };
+}
+
+export interface RunOptions {
+  /** who asked: "user" (the default) or "agent" */
+  by?: string;
+}
+
 export class CommandRegistry {
-  readonly events = new Emitter<{ change: void }>();
+  readonly events = new Emitter<CommandEvents>();
   private commands = new Map<string, Command>();
 
   register(...commands: Command[]): Unsubscribe {
@@ -47,13 +63,26 @@ export class CommandRegistry {
     return [...this.commands.values()].filter((c) => c.enabled?.() ?? true);
   }
 
-  async run(id: string, args: Record<string, unknown> = {}): Promise<unknown> {
+  async run(
+    id: string,
+    args: Record<string, unknown> = {},
+    opts: RunOptions = {},
+  ): Promise<unknown> {
     const c = this.commands.get(id);
     if (!c) throw new Error(`no command "${id}"`);
     if (c.enabled && !c.enabled()) throw new Error(`"${c.title}" isn't available now`);
     for (const key of c.input?.required ?? [])
       if (args[key] === undefined) throw new Error(`"${c.title}" needs "${key}"`);
-    return await c.run(args);
+    const by = opts.by ?? "user";
+    this.events.emit("run", { id, by });
+    let ok = false;
+    try {
+      const out = await c.run(args);
+      ok = true;
+      return out;
+    } finally {
+      this.events.emit("ran", { id, by, ok });
+    }
   }
 
   /** run the command bound to this key press, if there is one; true when it was handled */

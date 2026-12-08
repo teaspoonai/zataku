@@ -35,6 +35,16 @@ export function buildCsp(csp: McpUiResourceCsp | undefined): string {
   ].join("; ");
 }
 
+declare const __ZATAKU_SANDBOX_PORT__: number | undefined;
+
+/** the app sandbox the dev server runs (server/sandbox.ts): this host, at the port the Vite plugin
+ *  gives the page; "" when there is none */
+export function defaultSandboxOrigin(): string {
+  return typeof __ZATAKU_SANDBOX_PORT__ === "number"
+    ? `${location.protocol}//${location.hostname}:${__ZATAKU_SANDBOX_PORT__}`
+    : "";
+}
+
 /** the sandbox page's URL for an app, on `sandboxOrigin`; throws unless that origin is http(s)
  *  and differs from the host page's */
 export function sandboxUrlFor(

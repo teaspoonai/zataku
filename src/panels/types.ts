@@ -23,6 +23,9 @@ export interface PanelType<P = unknown> {
   size?: { w: number; h: number };
   /** where it first appears (default "float"); the user moves it from there */
   place?: Place;
+  /** instances come back where they were after a reload, like dock panels do. Their mount gets
+   *  no params then: it finds what to show by the panel's key (and closes it if that is gone). */
+  restores?: boolean;
   /** build the panel's content into `ctx.body`; the returned function runs when it closes */
   mount(ctx: PanelContext<P>): void | (() => void);
 }

@@ -18,7 +18,7 @@ import type {
   Message,
 } from "../../src/agent/types";
 import type { McpAppBackend, ToolResult } from "../../src/apps/types";
-import { sandboxUrlFor } from "../../src/apps/sandbox";
+import { defaultSandboxOrigin, sandboxUrlFor } from "../../src/apps/sandbox";
 
 // The MCP bench: an "agent" with no model behind it. It connects to MCP servers from the page
 // (streamable HTTP) and you are the model: list their tools, call one, and a tool that has an app
@@ -30,8 +30,6 @@ import { sandboxUrlFor } from "../../src/apps/sandbox";
 //   /skills                the skills the servers offer (SEP-2640)
 //
 // Apps load through this app's own sandbox (server/sandbox.ts).
-
-declare const __ZATAKU_SANDBOX_PORT__: number | undefined;
 
 export interface McpBenchOptions {
   /** MCP server URLs when none were saved (streamable HTTP; relative to the page is fine) */
@@ -295,11 +293,7 @@ class BenchAgent implements AgentConnection {
               );
         const csp = content._meta?.ui?.csp,
           permissions = content._meta?.ui?.permissions;
-        const origin =
-          this.opts.sandboxOrigin ??
-          (typeof __ZATAKU_SANDBOX_PORT__ === "number"
-            ? `${location.protocol}//${location.hostname}:${__ZATAKU_SANDBOX_PORT__}`
-            : "");
+        const origin = this.opts.sandboxOrigin ?? defaultSandboxOrigin();
         if (!origin) throw new Error("no app sandbox is set up (mcpBench({ sandboxOrigin }))");
         return {
           sandboxUrl: sandboxUrlFor(origin, csp, location.origin),

@@ -34,7 +34,7 @@ export class AppViews {
 
   /** the entry for an app of this agent, made on first use; null when the agent can't show apps */
   entry(agent: AgentConnection, app: AppRef): AppEntry | null {
-    const key = `${agent.id}\0${app.id}`;
+    const key = `${agent.id}/${app.id}`; // readable: it is the panel's id the agent sees
     const existing = this.entries.get(key);
     if (existing) return existing;
     if (!agent.appBackend) return null;

@@ -10,6 +10,8 @@ import { errorText } from "../core/dom";
 export interface AgentCommandsOptions {
   /** where the bridge is mounted (default "/zataku/bridge") */
   url?: string;
+  /** where its MCP endpoint is (default "/zataku/mcp") */
+  mcp?: string;
 }
 
 export function agentCommands(opts: AgentCommandsOptions = {}): Plugin {
@@ -17,11 +19,13 @@ export function agentCommands(opts: AgentCommandsOptions = {}): Plugin {
   return {
     id: "agent-commands",
     setup(shell) {
-      let page = "",
+      // the page names itself, so the address an agent was given outlives a reconnect
+      const page = randomId();
+      let ready = false,
         sent = "";
       const offered = () => shell.commands.list().filter((c) => c.agent);
       const publish = () => {
-        if (!page) return;
+        if (!ready) return;
         const list = offered().map((c) => ({
           id: c.id,
           title: c.title,
@@ -39,7 +43,11 @@ export function agentCommands(opts: AgentCommandsOptions = {}): Plugin {
           sent = "";
         });
       };
-      const events = new EventSource(`${base}/events`);
+      const events = new EventSource(`${base}/events?page=${page}`);
+      shell.agents.toolServer = {
+        name: "zataku",
+        url: new URL(`${opts.mcp ?? "/zataku/mcp"}?page=${page}`, location.href).href,
+      };
       events.onmessage = (e) => {
         let m: {
           type?: string;
@@ -53,8 +61,8 @@ export function agentCommands(opts: AgentCommandsOptions = {}): Plugin {
         } catch {
           return;
         }
-        if (m.type === "hello" && m.page) {
-          page = m.page;
+        if (m.type === "hello") {
+          ready = true;
           sent = "";
           publish();
           return;
@@ -72,7 +80,7 @@ export function agentCommands(opts: AgentCommandsOptions = {}): Plugin {
           answer({ ok: false, error: `"${id}" isn't something the agent can run` });
           return;
         }
-        shell.commands.run(id, m.args ?? {}).then(
+        shell.commands.run(id, m.args ?? {}, { by: "agent" }).then(
           (result) => answer({ ok: true, result: serializable(result) }),
           (err) => answer({ ok: false, error: errorText(err) }),
         );
@@ -84,10 +92,17 @@ export function agentCommands(opts: AgentCommandsOptions = {}): Plugin {
       ];
       return () => {
         events.close();
+        shell.agents.toolServer = null;
         offs.forEach((off) => off());
       };
     },
   };
+}
+
+/** a random name (crypto.randomUUID is only there in a secure context, and a page on the LAN isn't) */
+function randomId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 function serializable(v: unknown) {

@@ -23,6 +23,34 @@ export interface AppRef {
   preferredHeight?: number;
 }
 
+/** A tool the agent called, as it runs. */
+export interface ToolActivity {
+  title: string;
+  /** what sort of thing it does: read, edit, delete, move, search, execute, think, fetch, other */
+  kind?: string | undefined;
+  status: "pending" | "running" | "done" | "failed";
+  /** what it was given, as text (JSON, a command line) */
+  input?: string | undefined;
+  /** what came back, as text */
+  output?: string | undefined;
+  /** the files it touched */
+  paths?: string[] | undefined;
+}
+
+/** One step of the agent's plan. */
+export interface PlanStep {
+  text: string;
+  status: "pending" | "running" | "done";
+}
+
+/** The agent asks the user before it goes on (permission to run a tool, say). */
+export interface Question {
+  text: string;
+  options: { id: string; label: string; kind?: "allow" | "reject" | undefined }[];
+  /** the option picked; "" when it was dismissed (the turn stopped) */
+  answer?: string | undefined;
+}
+
 export interface Message {
   id: string;
   role: "user" | "assistant";
@@ -36,6 +64,14 @@ export interface Message {
   note?: boolean;
   /** an app view in place of text */
   app?: AppRef;
+  /** the agent thinking aloud: shown folded, apart from its reply */
+  thought?: boolean;
+  /** a tool call in place of text */
+  tool?: ToolActivity;
+  /** the agent's plan in place of text (each new plan replaces the last) */
+  plan?: PlanStep[];
+  /** a question for the user in place of text: answered with AgentConnection.answer */
+  ask?: Question;
   /** when it was written, ms */
   at?: number | undefined;
 }
@@ -115,8 +151,10 @@ export interface AgentConnection {
   abort?(): Promise<void>;
   /** tell the agent something without asking for a reply: it has it for its next turn */
   note?(text: string): Promise<void>;
+  /** the user's answer to a message with `ask`: an option's id, or null to dismiss it */
+  answer?(messageId: string, optionId: string | null): void;
 
-  readonly sessions?: Sessions;
+  readonly sessions?: Sessions | undefined;
   readonly voice?: Voice;
   /** what an app view talks to (its HTML, its tools); absent when the backend has no apps */
   appBackend?(app: AppRef): McpAppBackend;

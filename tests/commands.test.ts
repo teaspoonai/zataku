@@ -26,6 +26,35 @@ describe("commands", () => {
     expect(() => r.register({ id: "a.greet", title: "Again", run: () => {} })).toThrow();
   });
 
+  it("says who ran a command, before and after, failed or not", async () => {
+    const r = new CommandRegistry();
+    r.register(
+      { id: "a.ok", title: "OK", run: () => 1 },
+      {
+        id: "a.bad",
+        title: "Bad",
+        run: () => {
+          throw new Error("no");
+        },
+      },
+    );
+    const seen: string[] = [];
+    r.events.on("run", (e) => seen.push(`run ${e.id} ${e.by}`));
+    r.events.on("ran", (e) => seen.push(`ran ${e.id} ${e.by} ${e.ok}`));
+    await r.run("a.ok");
+    await r.run("a.ok", {}, { by: "agent" });
+    await expect(r.run("a.bad", {}, { by: "agent" })).rejects.toThrow("no");
+    await expect(r.run("a.nope")).rejects.toThrow();
+    expect(seen).toEqual([
+      "run a.ok user",
+      "ran a.ok user true",
+      "run a.ok agent",
+      "ran a.ok agent true",
+      "run a.bad agent",
+      "ran a.bad agent false",
+    ]);
+  });
+
   it("unregisters", () => {
     const r = new CommandRegistry();
     const off = r.register({ id: "x", title: "X", run: () => {} });
@@ -106,6 +135,14 @@ describe("panel commands", () => {
         .list()
         .filter((c) => c.agent)
         .map((c) => c.id),
-    ).toEqual(["theme.set", "panels.open", "panels.close"]);
+    ).toEqual([
+      "theme.set",
+      "panels.open",
+      "panels.close",
+      "panels.layout",
+      "panels.resize",
+      "panels.focus",
+      "panels.expand",
+    ]);
   });
 });

@@ -47,7 +47,7 @@ export function mountPalette(root: HTMLElement, commands: CommandRegistry) {
     const q = input.value.trim();
     shown = commands
       .list()
-      .filter((c) => c.id !== "palette.show" && !c.input?.required?.length)
+      .filter((c) => c.id !== "palette.show" && c.palette !== false && !c.input?.required?.length)
       .map((c) => ({ c, score: Math.max(match(q, c.title) * 2, match(q, describe(c))) }))
       .filter((x) => x.score > 0)
       .sort((a, b) => b.score - a.score || a.c.title.localeCompare(b.c.title))

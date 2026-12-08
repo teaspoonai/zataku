@@ -8,14 +8,17 @@ import { z } from "zod";
 //
 //   agent ── MCP (streamable HTTP, /zataku/mcp) ── bridge ── server-sent events ── the open page
 //
-//   page   -> GET  /zataku/bridge/events            its stream: {type:"run", call, id, args}
+//   page   -> GET  /zataku/bridge/events?page=…     its stream: {type:"run", call, id, args}
 //          -> POST /zataku/bridge/commands?page=…   the commands the agent may run, when they change
 //          -> POST /zataku/bridge/result?call=…     {ok, result | error}
 //   agent  -> tools  list_commands                  what the app can do now
 //                    run_command {id, args}         do it; answers with what the command returned
 //
 // Only commands a plugin marked for the agent are ever listed or run (the page decides; the
-// bridge only carries). With several pages open, the one that connected last is the one acted on.
+// bridge only carries). With several pages open, /zataku/mcp acts on the one that connected last,
+// and /zataku/mcp?page=<id> on that page alone: a page hands that address to an agent it starts
+// itself (an ACP agent), so the agent works on the page that is talking to it. A page names
+// itself, so the address stays the same when its event stream reconnects.
 // Whoever can reach this endpoint can run those commands, so keep it on a network you trust:
 // agents on another machine reach it at the dev server's address (vite --host).
 
@@ -32,6 +35,7 @@ interface Page {
 }
 
 const RUN_TIMEOUT_MS = 20_000;
+const PAGE_ID = /^[A-Za-z0-9-]{8,64}$/;
 
 export function commandBridge() {
   const pages: Page[] = [];
@@ -39,13 +43,15 @@ export function commandBridge() {
     string,
     (outcome: { ok: boolean; result?: unknown; error?: string }) => void
   >();
-  const current = () => pages.at(-1);
+  const current = (id: string | null) => (id ? pages.find((p) => p.id === id) : pages.at(-1));
+  const closed = (id: string | null) =>
+    id ? "That page of the app has been closed." : "The app isn't open anywhere right now.";
 
   const text = (t: string, isError = false) => ({
     content: [{ type: "text" as const, text: t }],
     ...(isError ? { isError: true } : {}),
   });
-  const build = () => {
+  const build = (pageId: string | null) => {
     const server = new McpServer(
       { name: "zataku-app", version: "1.0.0" },
       {
@@ -61,8 +67,8 @@ export function commandBridge() {
           "What the app the user is looking at can be asked to do right now: each command's id, what it does, and its arguments.",
       },
       async () => {
-        const page = current();
-        if (!page) return text("The app isn't open anywhere right now.", true);
+        const page = current(pageId);
+        if (!page) return text(closed(pageId), true);
         return text(JSON.stringify(page.commands, null, 1));
       },
     );
@@ -78,8 +84,8 @@ export function commandBridge() {
         },
       },
       async ({ id, args }) => {
-        const page = current();
-        if (!page) return text("The app isn't open anywhere right now.", true);
+        const page = current(pageId);
+        if (!page) return text(closed(pageId), true);
         if (!page.commands.some((c) => c.id === id))
           return text(`No command "${id}". list_commands says what there is.`, true);
         const call = randomUUID();
@@ -111,7 +117,15 @@ export function commandBridge() {
     );
     return server;
   };
-  const mcp = createMcpHandler(() => build());
+  // one handler for "the page that connected last", and one for each page by name
+  const handlers = new Map<string, ReturnType<typeof createMcpHandler>>();
+  const handlerFor = (pageId: string | null) => {
+    let handler = handlers.get(pageId ?? "");
+    if (!handler) handlers.set(pageId ?? "", (handler = createMcpHandler(() => build(pageId))));
+    return handler;
+  };
+  const mcp = (request: Request) =>
+    handlerFor(new URL(request.url).searchParams.get("page")).fetch(request);
 
   const body = async (req: IncomingMessage) => {
     const chunks: Buffer[] = [];
@@ -129,7 +143,10 @@ export function commandBridge() {
     const url = new URL(req.url ?? "/", "http://bridge");
     try {
       if (req.method === "GET" && url.pathname === "/events") {
-        const entry: Page = { id: randomUUID(), res, commands: [] };
+        const named = url.searchParams.get("page") ?? "";
+        const id = PAGE_ID.test(named) ? named : randomUUID();
+        for (const old of pages.filter((p) => p.id === id)) old.res.end(); // it reconnected
+        const entry: Page = { id, res, commands: [] };
         res.writeHead(200, {
           "content-type": "text/event-stream",
           "cache-control": "no-store",
@@ -142,6 +159,7 @@ export function commandBridge() {
           clearInterval(ping);
           const i = pages.indexOf(entry);
           if (i >= 0) pages.splice(i, 1);
+          if (!pages.some((p) => p.id === id)) handlers.delete(id);
         });
         return;
       }
@@ -180,5 +198,5 @@ export function commandBridge() {
     }
   };
 
-  return { mcp: mcp.fetch, page };
+  return { mcp, page };
 }

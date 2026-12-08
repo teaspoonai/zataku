@@ -392,10 +392,14 @@ function mountChat({ panel, body }: PanelContext, shell: Shell, apps: AppViews, 
         m.voice,
         m.app?.id,
         entry ? apps.modeOf(entry) : "",
+        m.thought,
+        m.tool,
+        m.plan,
+        m.ask,
       ]);
       if (row.drawn !== sig) {
         row.drawn = sig;
-        drawMessage(row.el, m, entry);
+        drawMessage(row.el, m, entry, agent!);
       }
       if (row.el !== before) log.insertBefore(row.el, before);
       else before = before.nextElementSibling;
@@ -409,10 +413,28 @@ function mountChat({ panel, body }: PanelContext, shell: Shell, apps: AppViews, 
     if (atBottom) log.scrollTop = log.scrollHeight;
   }
 
-  function drawMessage(el: HTMLElement, m: Message, entry: AppEntry | null) {
-    el.className = `zt-msg zt-${m.role}${m.note ? " zt-note" : ""}${m.streaming ? " zt-streaming" : ""}${m.app ? " zt-has-app" : ""}`;
+  function drawMessage(
+    el: HTMLElement,
+    m: Message,
+    entry: AppEntry | null,
+    agent: AgentConnection,
+  ) {
+    const kind = m.thought
+      ? " zt-thought"
+      : m.tool
+        ? " zt-tool"
+        : m.plan
+          ? " zt-plan"
+          : m.ask
+            ? " zt-ask"
+            : "";
+    el.className = `zt-msg zt-${m.role}${kind}${m.note ? " zt-note" : ""}${m.streaming ? " zt-streaming" : ""}${m.app ? " zt-has-app" : ""}`;
     if (m.app) {
       drawApp(el, m, entry);
+      return;
+    }
+    if (m.thought || m.tool || m.plan || m.ask) {
+      drawActivity(el, m, agent);
       return;
     }
     const text = h("div.zt-msg-text");
@@ -513,6 +535,94 @@ function mountChat({ panel, body }: PanelContext, shell: Shell, apps: AppViews, 
     apps.keep(new Set());
   };
 }
+
+/** what the agent does besides talking: its thinking, its tool calls, its plan, its questions */
+function drawActivity(el: HTMLElement, m: Message, agent: AgentConnection) {
+  // a fold the user opened stays open while it updates
+  const wasOpen = el.querySelector("details")?.open ?? false;
+  if (m.thought) {
+    el.replaceChildren(
+      h(
+        "details",
+        { open: wasOpen },
+        h("summary", {}, m.streaming ? "Thinking…" : "Thought"),
+        h("div.zt-msg-text", {}, m.text),
+      ),
+    );
+    return;
+  }
+  if (m.tool) {
+    const t = m.tool;
+    el.dataset.status = t.status;
+    const detail = [
+      t.paths?.length ? h("div.zt-tool-paths", {}, t.paths.join("\n")) : null,
+      t.input ? h("pre.zt-tool-input", {}, t.input) : null,
+      t.output ? h("pre.zt-tool-output", {}, t.output) : null,
+    ].filter(Boolean) as HTMLElement[];
+    const head = [
+      h("span.zt-tool-mark", { "aria-hidden": "true" }, TOOL_MARK[t.status]),
+      h("span.zt-tool-title", {}, t.title),
+      t.kind && t.kind !== "other" ? h("span.zt-tool-kind", {}, t.kind) : null,
+      h("span.zt-sr", {}, ` (${TOOL_STATUS[t.status]})`),
+    ];
+    el.replaceChildren(
+      detail.length
+        ? h("details", { open: wasOpen }, h("summary", {}, ...head), ...detail)
+        : h("div.zt-tool-head", {}, ...head),
+    );
+    return;
+  }
+  if (m.plan) {
+    el.replaceChildren(
+      h("div.zt-plan-title", {}, "Plan"),
+      h(
+        "ol",
+        {},
+        ...m.plan.map((step) =>
+          h(
+            "li",
+            { "data-status": step.status },
+            h("span.zt-plan-mark", { "aria-hidden": "true" }, PLAN_MARK[step.status]),
+            h("span", {}, step.text),
+            h("span.zt-sr", {}, ` (${step.status})`),
+          ),
+        ),
+      ),
+    );
+    return;
+  }
+  const q = m.ask!;
+  const answered = q.answer !== undefined;
+  el.replaceChildren(
+    h("div.zt-ask-text", {}, q.text),
+    answered
+      ? h(
+          "div.zt-ask-answer",
+          {},
+          q.answer ? (q.options.find((o) => o.id === q.answer)?.label ?? q.answer) : "Dismissed",
+        )
+      : h(
+          "div.zt-row",
+          {},
+          ...q.options.map((o) =>
+            h(
+              o.kind === "allow" ? "button.zt-primary" : "button",
+              { type: "button", onclick: () => agent.answer?.(m.id, o.id) },
+              o.label,
+            ),
+          ),
+        ),
+  );
+}
+
+const TOOL_MARK = { pending: "◌", running: "◐", done: "✓", failed: "✕" } as const;
+const TOOL_STATUS = {
+  pending: "waiting",
+  running: "running",
+  done: "done",
+  failed: "failed",
+} as const;
+const PLAN_MARK = { pending: "○", running: "◐", done: "✓" } as const;
 
 const STATUS_TEXT = {
   disconnected: "Not connected.",

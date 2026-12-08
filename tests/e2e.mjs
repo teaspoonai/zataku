@@ -5,6 +5,8 @@
 // its own server, tells the agent something, and moves to a window of its own and back.
 import puppeteer from "puppeteer-core";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 const url = process.argv[2] ?? "http://localhost:5273/";
 const chrome = process.env.CHROME ?? "/usr/bin/google-chrome";
@@ -54,6 +56,15 @@ const appFrame = () =>
     return proxy?.childFrames()[0];
   });
 const count = async () => (await (await appFrame()).$eval("#count", (e) => e.textContent)).trim();
+/** the app or widget frame (inside the sandbox proxy) that has this element */
+const frameWith = (selector) =>
+  until(`a frame with ${selector}`, async () => {
+    for (const f of page.frames()) {
+      if (!f.parentFrame()?.url().includes("/sandbox")) continue;
+      if (await f.$(selector).catch(() => null)) return f;
+    }
+    return null;
+  });
 const say = async (text) => {
   await page.type(".zt-chat-text", text);
   await page.keyboard.press("Enter");
@@ -61,6 +72,9 @@ const say = async (text) => {
 
 try {
   await page.goto(url, { waitUntil: "load" });
+  // the app starts once its plugins are set up, which can be after the page's load (one asks the
+  // server which ACP agents there are)
+  await until("the app", () => page.evaluate(() => !!window.zataku));
   await page.evaluate(() => window.zataku.agents.activate("mcp-bench"));
   await until("the bench to connect", () =>
     page.evaluate(() => window.zataku.agents.active.status === "connected"),
@@ -120,6 +134,8 @@ try {
         bar: { x: v.left + v.width / 2, y: v.top + v.height / 2 },
       };
     }, title);
+  // a floating group is laid out a frame after its window: grab it once it is
+  await until("the floating panel laid out", async () => (await rectOf("settings")).w > 300);
   const s0 = await rectOf("settings"),
     grab = (await tabOf("Settings")).bar;
   await page.mouse.move(grab.x, grab.y);
@@ -491,6 +507,144 @@ try {
     ),
   );
 
+  // the panel commands an agent has: read the layout, resize, bring to front, expand
+  const run = (id, args = {}) =>
+    page.evaluate((id, args) => window.zataku.commands.run(id, args, { by: "agent" }), id, args);
+  await page.evaluate(() => window.zataku.panels.open("settings", { place: "left" }));
+  const layout0 = await run("panels.layout");
+  const where = (l, key) => l.panels.find((p) => p.panel === key);
+  check(
+    "panels.layout says where each panel is",
+    where(layout0, "chat")?.place === "right" &&
+      where(layout0, "settings")?.place === "left" &&
+      Math.abs(where(layout0, "chat").width - chat0.w) < 3 &&
+      layout0.free.width > 200,
+    JSON.stringify(layout0),
+  );
+  await page.keyboard.down("Control");
+  await page.keyboard.press("k");
+  await page.keyboard.up("Control");
+  await until("the palette", () => page.$(".zt-palette-veil:not([hidden])"));
+  await page.keyboard.type("layout");
+  const offered = await page.$$eval(".zt-palette-title", (els) => els.map((e) => e.textContent));
+  await page.keyboard.press("Escape");
+  check(
+    "it is for the agent, not the palette",
+    offered.includes("Reset the layout") && !offered.includes("Describe the layout"),
+    offered.join(", "),
+  );
+  await run("panels.resize", { panel: "chat", width: 520 });
+  const resized = await run("panels.layout");
+  check(
+    "panels.resize makes a docked panel wider, and its neighbour keeps its size",
+    Math.abs(where(resized, "chat").width - 520) < 3 &&
+      Math.abs(where(resized, "settings").width - where(layout0, "settings").width) < 3,
+    `chat ${where(resized, "chat").width}, settings ${where(resized, "settings").width}`,
+  );
+  await run("panels.resize", { panel: "chat", width: chat0.w });
+  await run("panels.open", { panel: "settings", place: "float" });
+  await run("panels.resize", { panel: "settings", width: 430, height: 330 });
+  const floated = where(await run("panels.layout"), "settings");
+  check(
+    "and a floating one, both ways",
+    floated.place === "float" &&
+      Math.abs(floated.width - 430) < 3 &&
+      Math.abs(floated.height - 330) < 3,
+    JSON.stringify(floated),
+  );
+  await run("panels.expand", { panel: "settings" });
+  const expanded = where(await run("panels.layout"), "settings");
+  await run("panels.expand", { panel: "settings", expanded: false });
+  const restored = where(await run("panels.layout"), "settings");
+  check(
+    "panels.expand fills the screen and puts it back",
+    expanded.expanded === true &&
+      Math.abs(expanded.width - layout0.desk.width) < 3 &&
+      !restored.expanded &&
+      Math.abs(restored.width - 430) < 3,
+    `${JSON.stringify(expanded)} then ${JSON.stringify(restored)}`,
+  );
+  await run("panels.focus", { panel: "chat" });
+  check(
+    "panels.focus brings one to the front",
+    where(await run("panels.layout"), "chat").front === true,
+  );
+  check(
+    "a panel that isn't open is named as such",
+    await run("panels.focus", { panel: "nope" }).then(
+      () => false,
+      (e) => /no open panel "nope"/.test(e.message),
+    ),
+  );
+  await page.evaluate(() => window.zataku.panels.close("settings"));
+
+  // widgets: a page the agent writes, shown in the app sandbox with the app's look
+  const shown = await run("widgets.show", {
+    title: "Forecast",
+    html: '<h2>Austin</h2><p id="wtext">60°F, showers</p><button id="wask" onclick="zataku.send(\'more detail please\')">More</button>',
+    width: 340,
+    height: 240,
+  });
+  let wf = await frameWith("#wtext");
+  check(
+    "widgets.show puts the agent's page on the desk, in the sandbox",
+    /id "forecast"/.test(shown) &&
+      (await wf.$eval("#wtext", (e) => e.textContent)) === "60°F, showers" &&
+      !wf.url().startsWith("http://localhost:5273"),
+    shown,
+  );
+  const surface = await page.evaluate(
+    () => window.zataku.themes.appStyles().variables["--color-background-primary"],
+  );
+  const widgetBg = await wf.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const rgbOf = (hex) =>
+    `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
+  check("with the app's look", widgetBg === rgbOf(surface), `${widgetBg} vs ${surface}`);
+  const forecast = where(await run("panels.layout"), "widget:forecast");
+  check(
+    "at the size it was given",
+    forecast?.type === "widget" && Math.abs(forecast.width - 340) < 3,
+    JSON.stringify(forecast),
+  );
+  await run("widgets.show", {
+    id: "forecast",
+    title: "Forecast",
+    html: '<p id="wtext">updated</p>',
+  });
+  check(
+    "the same id replaces it in place",
+    (await until("the new content", async () => {
+      const f = await frameWith("#wtext");
+      return (await f.$eval("#wtext", (e) => e.textContent)) === "updated";
+    })) &&
+      (await page.evaluate(
+        () => window.zataku.panels.list().filter((p) => p.type.id === "widget").length,
+      )) === 1,
+  );
+  await run("panels.open", { panel: "widget:forecast", place: "left" });
+  check(
+    "panels.open moves a panel that isn't a dock panel",
+    where(await run("panels.layout"), "widget:forecast")?.place === "left",
+  );
+  await run("panels.open", { panel: "widget:forecast", place: "float" });
+  await run("widgets.show", {
+    id: "forecast",
+    title: "Forecast",
+    html: '<button id="wask" onclick="zataku.send(\'more detail please\')">More</button>',
+  });
+  wf = await frameWith("#wask");
+  await wf.click("#wask");
+  check(
+    "a widget's script can send the agent a message",
+    await until("the message", () =>
+      page.evaluate(() =>
+        window.zataku.agents.active.messages.some(
+          (m) => m.role === "user" && m.text === "more detail please",
+        ),
+      ),
+    ),
+  );
+
   // themes: the agent changes it, a running app follows, a VS Code theme file loads and is remembered
   await say('show_counter {"start": 1}');
   const themed = async () => {
@@ -648,7 +802,168 @@ try {
     await page.evaluate(() => window.zataku.agents.activate("mcp-bench"));
   }
 
+  // an ACP agent, started by the dev server's relay (ZATAKU_MOCK_ACP: the stand-in agent)
+  const acp = !!process.env.ZATAKU_MOCK_ACP;
+  const logText = () => page.$eval(".zt-chat-log", (e) => e.textContent);
+  if (acp) {
+    await page.evaluate(() => window.zataku.agents.activate("acp:mock"));
+    check(
+      "acp: the relay starts the agent and it connects",
+      await until("connected", () =>
+        page.evaluate(() => window.zataku.agents.active.status === "connected"),
+      ),
+      await page.evaluate(() => window.zataku.agents.active.detail),
+    );
+    await say("hello");
+    check(
+      "acp: a reply streams in, its thinking folded apart",
+      await until(
+        "the reply",
+        async () =>
+          (await logText()).includes("Hello from the mock agent.") &&
+          (await page.$$eval(".zt-msg.zt-thought summary", (els) => els.length === 1)),
+      ),
+    );
+    await say("plan");
+    check(
+      "acp: a plan and a tool call show, and finish",
+      await until("the plan done", () =>
+        page.evaluate(() => {
+          const steps = [...document.querySelectorAll(".zt-msg.zt-plan li")];
+          const tool = document.querySelector('.zt-msg.zt-tool[data-status="done"]');
+          return (
+            steps.length === 2 &&
+            steps.every((li) => li.dataset.status === "done") &&
+            tool?.textContent.includes("Read notes.md") &&
+            document.querySelector(".zt-chat-log").textContent.includes("Done.")
+          );
+        }),
+      ),
+    );
+    await page.click('.zt-msg.zt-tool[data-status="done"] summary');
+    check(
+      "acp: a tool call opens to what it did",
+      await page.$eval('.zt-msg.zt-tool[data-status="done"]', (e) =>
+        e.querySelector("details[open] .zt-tool-output")?.textContent.includes("the notes say hi"),
+      ),
+    );
+    await page.screenshot({ path: "tests/shots/acp.png" });
+    await say("ask");
+    await until("the question", () => page.$(".zt-msg.zt-ask button.zt-primary"));
+    await page.click(".zt-msg.zt-ask button.zt-primary");
+    check(
+      "acp: the agent asks before it acts, and gets the answer",
+      await until("the answer", async () => (await logText()).includes("You chose: yes")),
+    );
+    await say("slow");
+    await until("ticks", async () => (await logText()).includes("tick"));
+    await page.click(".zt-chat-input button:not(.zt-primary):not([hidden])");
+    check(
+      "acp: Stop ends the turn",
+      await until("the turn to stop", () =>
+        page.evaluate(() => !window.zataku.agents.active.messages.some((m) => m.streaming)),
+      ),
+    );
+    // what the user does with the panels, the agent hears with its next prompt
+    await page.evaluate(() => window.zataku.panels.open("settings", { place: "left" }));
+    await until("the desk note", async () => (await logText()).includes("opened the Settings"));
+    await say("context");
+    check(
+      "acp: desk notes reach the agent with the next prompt",
+      await until("the context", async () =>
+        (await logText()).includes(
+          "Context: (From the app, not typed by the user: The user opened the Settings panel (docked on the left).)",
+        ),
+      ),
+    );
+    // the app's commands, as the MCP server the agent was given
+    await page.evaluate(() => window.zataku.panels.close("settings"));
+    await new Promise((r) => setTimeout(r, 1700)); // that note is told, and out of the way
+    const notesBefore = await page.$$eval(".zt-msg.zt-note", (els) => els.length);
+    await say("open settings");
+    check(
+      "acp: the agent works the panels through the app's commands",
+      await until(
+        "settings open",
+        async () =>
+          (await logText()).includes("The app said: The Settings panel is open (left).") &&
+          (await page.evaluate(
+            () =>
+              window.zataku.panels.layout().panels.find((p) => p.panel === "settings")?.place ===
+              "left",
+          )),
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 1700));
+    check(
+      "and what it did itself isn't told back to it",
+      (await page.$$eval(".zt-msg.zt-note", (els) => els.length)) === notesBefore,
+    );
+    await say("make a widget");
+    check(
+      "acp: the agent makes a widget",
+      !!(await until("the widget", async () => {
+        const f = await frameWith("#mockw");
+        return (await f.$eval("#mockw", (e) => e.textContent)) === "made by the mock agent";
+      })),
+    );
+    await page.evaluate(() => window.zataku.panels.close("widget:mock"));
+    await say("layout");
+    check(
+      "acp: it can read the layout",
+      await until("the layout", async () => /Layout: \{"desk"/.test(await logText())),
+    );
+    // the folder it works in, picked in Settings: the relay checks it, and the session is there
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "zataku-work-"));
+    const pickFolder = (dir) =>
+      page.evaluate((dir) => {
+        const input = document.querySelector('input[aria-label="The folder Mock agent works in"]');
+        input.value = dir;
+        input.form.requestSubmit();
+      }, dir);
+    await page.evaluate(() => window.zataku.panels.open("settings", { place: "left" }));
+    await until("the folder field", () =>
+      page.$('input[aria-label="The folder Mock agent works in"]'),
+    );
+    await pickFolder(workDir);
+    await until("connected again", () =>
+      page.evaluate(
+        () =>
+          window.zataku.agents.active.status === "connected" &&
+          !window.zataku.agents.active.messages.length,
+      ),
+    );
+    await say("where are you");
+    check(
+      "acp: the user picks the folder it works in",
+      await until("the answer", async () => (await logText()).includes(`I work in ${workDir}`)),
+    );
+    await pickFolder("/nope/zataku");
+    check(
+      "acp: a folder that isn't there is refused, and said so",
+      await until("the refusal", () =>
+        page.evaluate(
+          () =>
+            window.zataku.agents.active.status === "error" &&
+            window.zataku.agents.active.detail.includes("no folder /nope/zataku"),
+        ),
+      ),
+      await page.evaluate(() => window.zataku.agents.active.detail),
+    );
+    await pickFolder("");
+    check(
+      "acp: back in its own folder, its session there comes back",
+      await until(
+        "the first session",
+        async () =>
+          (await page.evaluate(() => window.zataku.agents.active.status === "connected")) &&
+          (await logText()).includes("Hello from the mock agent."),
+      ),
+    );
+  }
+
   await page.evaluate(() => window.zataku.panels.open("settings", { place: "left" }));
+  const widgetBefore = where(await run("panels.layout"), "widget:forecast");
   await new Promise((r) => setTimeout(r, 700)); // the layout is saved a moment after it settles
   await page.reload({ waitUntil: "load" });
   check(
@@ -673,6 +988,42 @@ try {
     `settings x ${Math.round(back.x)}, w ${Math.round(back.w)}`,
   );
   await page.screenshot({ path: "tests/shots/desk.png" });
+  const widgetBack = await until("the widget back", async () =>
+    (await frameWith("#wask")) ? where(await run("panels.layout"), "widget:forecast") : null,
+  );
+  check(
+    "a widget comes back after a reload, where and as big as it was",
+    ["x", "y", "width", "height"].every((k) => Math.abs(widgetBack[k] - widgetBefore[k]) < 2),
+    `${JSON.stringify(widgetBefore)} then ${JSON.stringify(widgetBack)}`,
+  );
+  await run("widgets.close", { id: "forecast" });
+  await page.reload({ waitUntil: "load" });
+  await until("the app", () => page.evaluate(() => !!window.zataku));
+  await until("chat panel", () => page.$('.zt-panel[data-type="chat"]'));
+  check(
+    "a widget that was closed is gone for good",
+    await page.evaluate(() => !window.zataku.panels.list().some((p) => p.type.id === "widget")),
+  );
+  if (acp) {
+    check(
+      "acp: after a reload, the session comes back from the agent",
+      await until(
+        "the history",
+        async () =>
+          (await page.evaluate(() => window.zataku.agents.active?.id === "acp:mock")) &&
+          (await logText()).includes("Hello from the mock agent.") &&
+          (await logText()).includes("You chose: yes"),
+        15_000,
+      ),
+    );
+    check(
+      "and is in the session picker, by the title the agent gave it",
+      await until("the title", () =>
+        page.$eval(".zt-chat-session", (e) => e.textContent.includes("Mock: hello")),
+      ),
+    );
+    await page.evaluate(() => window.zataku.agents.activate("mcp-bench"));
+  }
 } catch (e) {
   check(e.message, false);
   await page.screenshot({ path: "tests/shots/failure.png" }).catch(() => {});

@@ -17,6 +17,10 @@ export class AgentHub {
   private agents = new Map<string, AgentConnection>();
   private activeId: string | null = null;
   private unwatch: Unsubscribe[] = [];
+  /** An MCP server (streamable HTTP) that offers the app's commands to an agent, for agents that
+   *  take servers from the app when they start (ACP). agentCommands() sets it: its address names
+   *  this page, so the agent acts on the page that is talking to it. */
+  toolServer: { name: string; url: string } | null = null;
 
   constructor(private store: Store) {}
 

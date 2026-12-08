@@ -12,10 +12,18 @@ they all need, and nothing about what the app itself is:
   agent all run the same ones.
 - **Themes** in VS Code's colour theme format: any of its theme files works as it is. The user
   picks or loads one, the agent can switch, and MCP Apps are given the same colours.
+- **Widgets**: the agent writes a small page (a forecast, a table, a checklist) and it shows in a
+  window of its own, sandboxed, in the app's theme, and is there again after a reload.
 - **A backdrop** behind it all, left empty for the app: a 3D stage, a video, a canvas, or nothing.
 
-Agents are plugins. Two are included: **OpenClaw** (a gateway over WebSocket) and the **MCP bench**
-(no model: you call the tools yourself, for building and checking MCP servers and their apps).
+Agents are plugins. Three are included: **OpenClaw** (a gateway over WebSocket), **ACP agents**
+(anything that speaks the [Agent Client Protocol](https://agentclientprotocol.com): Claude Code,
+Codex, Gemini CLI, goose, ..., started for the page by the server), and the **MCP bench** (no model:
+you call the tools yourself, for building and checking MCP servers and their apps).
+
+The agent sees the desk and works it: it can read where the panels are, open, move, resize and
+expand them, show widgets it writes, and switch the theme, and it is told what the user does with
+them.
 
 Plain TypeScript and the DOM; no UI framework. Vite for development.
 
@@ -23,8 +31,9 @@ Plain TypeScript and the DOM; no UI framework. Vite for development.
 
 **Contents:** [Try it](#try-it) · [How it fits together](#how-it-fits-together) ·
 [A plugin](#a-plugin) · [Where panels go](#where-panels-go) · [Themes](#themes) ·
-[Commands](#commands) · [An agent](#an-agent) · [Apps](#apps) · [OpenClaw](#openclaw) ·
-[Tests](#tests) · [Status](#status) · [Built with](#built-with)
+[Commands](#commands) · [Widgets](#widgets) · [An agent](#an-agent) · [Apps](#apps) ·
+[ACP agents](#acp-agents) ·
+[OpenClaw](#openclaw) · [Tests](#tests) · [Status](#status) · [Built with](#built-with)
 
 ## Try it
 
@@ -45,6 +54,11 @@ show_counter {"start": 3}
 A counter app opens in the log. Its **+1** calls a tool on its server; **Own window** moves it to
 a panel; **Tell the agent** adds context to the conversation.
 
+To talk to Claude Code instead, pick it in the chat's agent menu: the dev server starts it through
+its ACP adapter (`npx @agentclientprotocol/claude-agent-acp`, with the login Claude Code already
+has on this machine), and it can work the panels. Try "open the settings on the left". See
+[ACP agents](#acp-agents) to add others.
+
 To talk to an OpenClaw agent, open Settings (⚙), press **Use** under OpenClaw, and enter the
 gateway's URL. See [OpenClaw](#openclaw) for what the gateway needs.
 
@@ -53,14 +67,15 @@ gateway's URL. See [OpenClaw](#openclaw) for what the gateway needs.
 ```
 src/core      the shell: plugins, commands and the palette, a store, the three layers (backdrop, desk, dock)
 src/panels    the desk (laid out by Dockview): panel types, where they go, the free area, the dock
-src/agent     what an agent is to the shell (AgentConnection), and the hub of registered agents
+src/agent     what an agent is to the shell (AgentConnection), the hub of registered agents, desk notes
 src/apps      the MCP Apps host: one view = a sandboxed frame + the bridge that speaks to it
 src/theme     themes: the VS Code theme reader, the theme in use, the colours apps are given
 themes/       a few themes to start with (VS Code theme files)
 src/chat      the chat plugin: the chat panel, app panels, settings
+src/widgets   widgets: pages the agent writes, shown in the app sandbox
 src/bridge    the page's end of the command bridge (commands as the agent's tools)
-plugins/      agents: openclaw, mcp-bench
-server/       the app sandbox (its own origin), the command bridge, the Vite plugin that runs them
+plugins/      agents: openclaw, acp, mcp-bench
+server/       the app sandbox (its own origin), the command bridge, the ACP relay, the Vite plugin that runs them
 examples/     the example app and the demo MCP server
 ```
 
@@ -141,6 +156,9 @@ shell.panels.events.on("area", (rect) => stage.frame(rect));
 // or in CSS: var(--zt-free-x), --zt-free-y, --zt-free-w, --zt-free-h on the root
 ```
 
+A type with `restores: true` comes back where it was after a reload, like a dock panel, for each
+instance: its `mount` gets no params then, and finds what to show by `panel.key` (widgets do this).
+
 Panel content is never re-parented when a panel moves, so a frame in it (an MCP App, a video)
 keeps running. `shell.panels.dockview` is Dockview's own API, for what isn't covered here.
 
@@ -202,8 +220,28 @@ and to reset the layout. The palette lists the commands that need no arguments.
 **The agent's side.** Commands marked `agent: true` are offered to the agent as two MCP tools,
 `list_commands` and `run_command`, by the command bridge: `agentCommands()` in the app, and
 `zataku({ bridge: true })` in the Vite config, which serves them at `/zataku/mcp`. The title and
-description the palette shows are what the agent reads. Out of the box the agent can open and
-close panels and say where one goes (`panels.open {panel, place}`, `panels.close`); nothing else is exposed unless a plugin says so.
+description the palette shows are what the agent reads. Out of the box the agent has the desk
+and the theme; nothing else is exposed unless a plugin says so:
+
+| Command                                                     | What the agent can do                                                                          |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `panels.layout`                                             | read where each open panel is and how big, which is in front, the free area                    |
+| `panels.open {panel, place?}`                               | open a panel, or move any open one (an app's window, a widget): docked on an edge, or floating |
+| `panels.close {panel}`                                      | close one                                                                                      |
+| `panels.resize {panel, width?, height?}`                    | resize one (docked: across its edge; floating: either way); the others keep theirs             |
+| `panels.focus {panel}`                                      | bring one to the front                                                                         |
+| `panels.expand {panel, expanded?}`                          | let one fill the screen, or put it back                                                        |
+| `theme.set {theme}`                                         | switch the theme                                                                               |
+| `widgets.show {html, title?, id?, place?, width?, height?}` | show a page it writes; the same id replaces it in place                                        |
+| `widgets.close {id}`                                        | take one away                                                                                  |
+
+`/zataku/mcp` acts on the page that connected last; `/zataku/mcp?page=<id>` on one page only, and
+that is the address the app hands to an agent it starts itself (an ACP agent), as
+`shell.agents.toolServer`.
+
+**Desk notes.** With `deskNotes()` the agent is told what the user does with the panels, as a
+note for its next turn ("The user moved the Settings panel (now floating)."): changes close
+together are told once they settle, and what the agent did itself isn't told back to it.
 
 To give them to an OpenClaw agent, add the server on the gateway host (the dev server must be
 reachable from there: `npm run dev -- --host`):
@@ -214,6 +252,21 @@ openclaw mcp set zataku '{"url":"http://<this machine>:5273/zataku/mcp","transpo
 
 Whoever can reach that address can run the exposed commands in the open page, so keep it on a
 network you trust.
+
+### Widgets
+
+With `widgets()` the agent can show the user a page it writes, in a window of its own:
+`widgets.show {html, title, id?, place?, width?, height?}`. Asked for the weather "as a widget", it
+looks the forecast up and shows it; asked again, it replaces it in place (same id).
+
+A widget runs as an MCP App does, in the app sandbox on an origin of its own with no network, so
+its data is in its HTML. It is wrapped in a page that speaks the MCP Apps handshake for it and
+gives it the app's look: the theme's colours and fonts as the spec's CSS variables
+(`--color-background-primary`, `--color-text-primary`, `--font-sans`, ...), which follow the theme,
+and plain styles for text, tables and buttons. A script in it can send the agent a message as the
+user (`zataku.send("…")`). Widgets are kept in the browser's storage and come back where they were
+after a reload; closing one forgets it. Its panel id is `widget:<id>`, so the panel commands move
+and resize it.
 
 ### An agent
 
@@ -228,7 +281,12 @@ UI offers only when they are there:
 | `appBackend()` | MCP App views for the agent's tool calls                                                                  |
 | `note()`       | context for the agent's next turn, with no reply asked for                                                |
 | `abort()`      | a Stop button while a reply arrives                                                                       |
+| `answer()`     | the agent's questions in the log (a message with `ask`), answered with a button                           |
 | `settings()`   | a section in the Settings panel                                                                           |
+
+Besides text, a message can be the agent's thinking (`thought`, shown folded), a tool call
+(`tool`: its title, kind, status, input and output), its plan (`plan`), a question (`ask`) or an
+MCP App view (`app`). The chat draws each.
 
 ### Apps
 
@@ -244,6 +302,68 @@ official `@modelcontextprotocol/ext-apps` bridge:
   The user moves an app with the button on its card; the app can ask with
   `ui/request-display-mode`. Where the browser has `Element.moveBefore` the app keeps running
   across the move; elsewhere it starts again.
+
+## ACP agents
+
+An [ACP](https://agentclientprotocol.com) agent runs as a process and talks over its stdin and
+stdout, and a page can't start a process. So the server starts it: the ACP relay
+(`server/acp.ts`) starts the agents its config names, one process per page that connects, and
+passes the messages through a WebSocket. The page is the ACP client (`plugins/acp`, with the
+official [TypeScript SDK](https://github.com/agentclientprotocol/typescript-sdk)).
+
+```ts
+// vite.config.ts
+zataku({
+  sandboxPort: 5274,
+  bridge: true,
+  acp: {
+    agents: {
+      claude: {
+        name: "Claude Code",
+        command: "npx",
+        args: ["-y", "@agentclientprotocol/claude-agent-acp"],
+      },
+      gemini: { name: "Gemini CLI", command: "gemini", args: ["--acp"] },
+      codex: { name: "Codex", command: "npx", args: ["-y", "@agentclientprotocol/codex-acp"] },
+    },
+  },
+});
+// the app
+await shell.use(chat(), agentCommands(), deskNotes(), acp());
+```
+
+Each becomes an agent in the chat's menu. It starts when picked, and stops when the page goes or
+another agent is picked. What it covers:
+
+- **Turns**: the reply streams in, with the agent's thinking folded above it, its tool calls (each
+  opens to what it was given and what came back) and its plan as it goes. Stop cancels the turn.
+- **Questions**: when the agent asks before it acts (`session/request_permission`), the options
+  are buttons in the log.
+- **The app's commands**: the agent is handed the command bridge as an MCP server when it starts
+  a session, if it takes MCP servers over HTTP, so it can work the desk with no setup.
+- **Sessions**: an agent that can load a session gets its conversation back after a reload, and
+  the session picker lists them (the agent's own list, or the ones started here).
+- **Notes** (desk notes, an app's context) go with the next prompt: ACP has no other way to give
+  an agent context.
+
+Agents run where the server runs, with the server's environment: sign each in there first (for
+Claude Code, its usual login). **The folder an agent works in** is set in Settings, under the
+agent ("Works in"; `~` is the home folder), and changing it starts the agent there; each folder
+keeps its own sessions. Left empty, it is the config's `cwd` (the server's folder by default). The
+relay checks every folder the page asks for: it must exist, and with `folders` in the config, be
+one of those or inside one:
+
+```ts
+claude: { command: "npx", args: ["-y", "@agentclientprotocol/claude-agent-acp"], cwd: "~/agent-work", folders: ["~/agent-work", "~/projects"] },
+```
+
+The page offers no files or terminal of its own; the agent uses its own. Only agents in the config
+are started, and only for a page from the server's own origin; whoever can reach the server can
+still start them, so keep it on a network you trust. `ZATAKU_ACP_LOG=1` copies their stderr to the
+server's console.
+
+Not covered yet: the agent's modes and slash commands, images in prompts, signing in from the
+page, and agents on another machine (ACP's remote transport is still a draft).
 
 ## OpenClaw
 
@@ -268,20 +388,27 @@ npm run lint         # oxlint (correctness + suspicious; `npm run lint:fix` appl
 npm run format:check # prettier; `npm run format` writes
 
 # end to end in headless Chrome (expects it at /usr/bin/google-chrome), against the running dev server
-ZATAKU_MOCK_GATEWAY=5290 npm run dev
-ZATAKU_MOCK_GATEWAY=5290 npm run e2e
+ZATAKU_MOCK_GATEWAY=5290 ZATAKU_MOCK_ACP=1 npm run dev
+ZATAKU_MOCK_GATEWAY=5290 ZATAKU_MOCK_ACP=1 npm run e2e
 ```
 
 The end-to-end run drives the example app with a real pointer: panels dock, float, resize and
 come back after a reload; an app opens from a tool call, loads through the sandbox origin, calls
 its server, and keeps running as its panel moves; commands run from the palette and as an agent's
-tools; themes change and a VS Code theme file loads. With `ZATAKU_MOCK_GATEWAY` it also
-runs the OpenClaw plugin against a stand-in gateway (`tests/mock-gateway.ts`).
+tools; the agent reads the layout and moves, resizes, focuses and expands panels; a widget shows
+in the sandbox in the app's look, is replaced in place, sends the agent a message, and comes back
+after a reload where it was; themes change and a VS Code theme file loads. With `ZATAKU_MOCK_GATEWAY` it also runs the OpenClaw plugin against a
+stand-in gateway (`tests/mock-gateway.ts`), and with `ZATAKU_MOCK_ACP` the ACP plugin against a
+stand-in agent the relay starts (`tests/mock-acp-agent.mjs`): a streamed turn with its thinking, a
+plan and a tool call, a question answered, Stop, desk notes reaching the agent, the agent opening
+a panel and making a widget through the app's commands, and the session coming back after a reload.
 
 ## Status
 
 Working and tested: the shell, panels, themes, commands and the palette, the command bridge (driven
-from the MCP bench), the chat, the MCP Apps host, the MCP bench.
+from the MCP bench and from an ACP agent), desk notes, widgets, the chat, the MCP Apps host, the MCP bench,
+the ACP relay and plugin (against the stand-in agent, and by hand with Claude Code through its
+adapter: it took the app's commands, asked before using one, and opened a panel).
 
 The OpenClaw plugin's chat, sessions and app views pass against the stand-in gateway, which
 follows OpenClaw's source; **they have not yet been run against a real gateway from this repo**,
@@ -305,8 +432,10 @@ Not built yet:
 - The [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) and
   [`@modelcontextprotocol/ext-apps`](https://github.com/modelcontextprotocol/ext-apps) speak MCP and host MCP Apps.
 - [markdown-it](https://github.com/markdown-it/markdown-it) and [DOMPurify](https://github.com/cure53/DOMPurify) render replies.
+- The [ACP TypeScript SDK](https://github.com/agentclientprotocol/typescript-sdk) (Apache-2.0) speaks
+  ACP; [ws](https://github.com/websockets/ws) carries it on the server.
 - [`@noble/ed25519`](https://github.com/paulmillr/noble-ed25519) signs the OpenClaw device handshake.
 - The bundled themes use the [Dracula](https://draculatheme.com), [Nord](https://www.nordtheme.com) and
   [Solarized](https://ethanschoonover.com/solarized) palettes.
 
-No licence has been chosen for this repository yet.
+MIT licence: see [LICENSE](LICENSE).

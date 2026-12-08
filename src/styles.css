@@ -271,6 +271,10 @@ body {
    the pointer for it. */
 .zt-desk .dv-resize-container {
   overflow: visible;
+  /* Dockview sets a floating window's size as its width and height, and saves the size it measures,
+     border included: in the content box those differ by the border, and the window grew by it at
+     every reload */
+  box-sizing: border-box;
 }
 .zt-desk .dv-resize-container > [class*="dv-resize-handle"]::after {
   content: "";
@@ -476,6 +480,132 @@ body {
 .zt-msg-error {
   color: var(--zt-danger);
   font-size: 12.5px;
+}
+/* what the agent does besides talking: thinking, tool calls, a plan, a question */
+.zt-msg.zt-thought,
+.zt-msg.zt-tool,
+.zt-msg.zt-plan,
+.zt-msg.zt-ask {
+  align-self: stretch;
+  max-width: none;
+  font-size: 12.5px;
+}
+.zt-msg.zt-thought details,
+.zt-msg.zt-tool details,
+.zt-tool-head {
+  color: var(--zt-dim);
+}
+.zt-msg summary {
+  cursor: pointer;
+  list-style-position: inside;
+}
+.zt-msg.zt-thought .zt-msg-text {
+  white-space: pre-wrap;
+  padding: 4px 0 2px 14px;
+  border-left: 2px solid var(--zt-border);
+  margin: 4px 0 0 4px;
+}
+.zt-msg.zt-tool summary,
+.zt-tool-head {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+.zt-msg.zt-tool summary::before {
+  content: "▸";
+  font-size: 10px;
+}
+.zt-msg.zt-tool details[open] summary::before {
+  content: "▾";
+}
+.zt-tool-head {
+  padding-left: 12px;
+}
+.zt-tool-title {
+  color: var(--zt-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.zt-tool-kind {
+  font-size: 11px;
+  border: 1px solid var(--zt-border);
+  border-radius: 6px;
+  padding: 0 5px;
+}
+.zt-msg.zt-tool[data-status="done"] .zt-tool-mark {
+  color: var(--zt-success);
+}
+.zt-msg.zt-tool[data-status="failed"] .zt-tool-mark,
+.zt-msg.zt-tool[data-status="failed"] .zt-tool-title {
+  color: var(--zt-danger);
+}
+.zt-msg.zt-tool[data-status="running"] .zt-tool-mark {
+  color: var(--zt-accent);
+}
+.zt-msg.zt-tool pre,
+.zt-tool-paths {
+  margin: 6px 0 0;
+  background: var(--zt-bg);
+  border: 1px solid var(--zt-border);
+  border-radius: 8px;
+  padding: 6px 9px;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  color: var(--zt-text);
+  font-size: 12px;
+}
+.zt-tool-paths {
+  font-family: ui-monospace, monospace;
+}
+.zt-msg.zt-plan {
+  border: 1px solid var(--zt-border);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+.zt-plan-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.zt-msg.zt-plan ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+}
+.zt-msg.zt-plan li {
+  display: flex;
+  gap: 8px;
+}
+.zt-msg.zt-plan li[data-status="done"] {
+  color: var(--zt-dim);
+  text-decoration: line-through;
+}
+.zt-plan-mark {
+  color: var(--zt-accent);
+}
+.zt-msg.zt-ask {
+  border: 1px solid var(--zt-accent);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+  font-size: 13.5px;
+}
+.zt-ask-answer {
+  color: var(--zt-dim);
+  font-size: 12.5px;
+}
+.zt-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .zt-chat-status {
   padding: 4px 12px;

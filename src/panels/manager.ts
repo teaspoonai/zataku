@@ -42,12 +42,43 @@ const isEdge = (p: Place): p is Edge =>
 const DIRECTION = { left: "left", right: "right", top: "above", bottom: "below" } as const;
 const SAVE_MS = 300;
 
+/** a size the agent gave, in pixels */
+function pixels(v: unknown, name: string) {
+  if (v === undefined || v === null) return undefined;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) throw new Error(`"${name}" is a number of pixels`);
+  return n;
+}
+const clamp = (v: number, lo: number, hi: number) => Math.round(Math.max(lo, Math.min(v, hi)));
+
 const theme: DockviewTheme = {
   name: "zataku",
   className: "dockview-theme-zataku",
   dndOverlayMounting: "absolute",
   dndPanelOverlay: "group",
 };
+
+/** what panels.layout answers */
+export interface DeskLayout {
+  desk: { width: number; height: number };
+  /** the part no docked panel covers */
+  free: { x: number; y: number; width: number; height: number };
+  panels: {
+    panel: string;
+    type: string;
+    title: string;
+    place: "left" | "right" | "top" | "bottom" | "docked" | "float";
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    front?: boolean;
+    behind?: boolean;
+    expanded?: boolean;
+  }[];
+  /** dock panels that aren't open */
+  closed: { panel: string; title: string }[];
+}
 
 export interface PanelEvents extends Record<string, unknown> {
   open: Panel;
@@ -262,6 +293,7 @@ export class PanelManager {
     });
     this.dockview.onDidMovePanel(() => {
       this.reshaped = true;
+      this.events.emit("change", undefined); // the user dragged a tab to another group
     });
     this.dockview.onDidActivePanelChange(() => this.events.emit("change", undefined));
     this.dockview.onDidLayoutChange(() => this.settled());
@@ -305,11 +337,35 @@ export class PanelManager {
       const type = dockPanels().find((t) => t.id === args.panel);
       if (!type)
         throw new Error(
-          `no panel "${String(args.panel)}": there is ${dockPanels()
-            .map((t) => `"${t.id}"`)
+          `no panel "${String(args.panel)}": there is ${[
+            ...dockPanels().map((t) => t.id),
+            ...this.list()
+              .filter((p) => !p.type.dock)
+              .map((p) => p.key),
+          ]
+            .map((k) => `"${k}"`)
             .join(", ")}`,
         );
       return type;
+    };
+    /** an open panel, by its id (a type's id names its only instance) */
+    const opened = (args: Record<string, unknown>) => {
+      const key = String(args.panel);
+      const p =
+        this.open_.get(key) ??
+        (() => {
+          const all = this.list().filter((x) => x.type.id === key);
+          return all.length === 1 ? all[0] : undefined;
+        })();
+      if (!p)
+        throw new Error(
+          `no open panel "${key}": open now ${
+            this.list()
+              .map((x) => `"${x.key}"`)
+              .join(", ") || "none"
+          }`,
+        );
+      return p;
     };
     const placed = (args: Record<string, unknown>): Place | undefined => {
       if (args.place === undefined || args.place === null) return undefined;
@@ -317,7 +373,14 @@ export class PanelManager {
         throw new Error(`no place "${String(args.place)}": it is one of ${PLACES.join(", ")}`);
       return args.place as Place;
     };
-    const panelArg = { type: "string", description: "the panel's id" };
+    const panelArg = {
+      type: "string",
+      description: "the panel's id: a panel below, or one that is open (panels.layout lists them)",
+    };
+    const openArg = {
+      type: "string",
+      description: "the id of an open panel (panels.layout lists them)",
+    };
     const placeArg = {
       type: "string",
       enum: [...PLACES],
@@ -328,12 +391,18 @@ export class PanelManager {
       `Panels: ${dockPanels()
         .map((t) => `${t.id} (${t.title}${this.get(t.id) ? ", open" : ""})`)
         .join("; ")}.`;
+    const others = () => {
+      const more = this.list().filter((p) => !p.type.dock);
+      return more.length
+        ? ` Also open: ${more.map((p) => `${p.key} (${p.title})`).join("; ")}.`
+        : "";
+    };
     shell.commands.register(
       {
         id: "panels.open",
-        title: "Open a panel",
+        title: "Open or move a panel",
         description: () =>
-          `Show one of the app's panels to the user, optionally saying where; also moves one that is open. ${which()}`,
+          `Show one of the app's panels to the user, optionally saying where; also moves any panel that is open (an app's window, a widget) to another place. ${which()}${others()}`,
         input: {
           type: "object",
           properties: { panel: panelArg, place: placeArg },
@@ -341,8 +410,18 @@ export class PanelManager {
         },
         agent: true,
         run: (args) => {
-          const type = named(args),
-            place = placed(args);
+          const place = placed(args);
+          const key = String(args.panel);
+          // an open panel that isn't a dock panel: move it (or bring it to the front)
+          const open = this.open_.get(key);
+          if (open && !open.type.dock) {
+            if (place) open.place(place);
+            open.focus();
+            return place
+              ? `The ${open.title} panel is now ${place === "float" || place === "center" ? "floating" : `on the ${place}`}.`
+              : `The ${open.title} panel is in front.`;
+          }
+          const type = named(args);
           this.open(type.id, { place });
           return `The ${type.title} panel is open${place ? ` (${place})` : ""}.`;
         },
@@ -350,12 +429,86 @@ export class PanelManager {
       {
         id: "panels.close",
         title: "Close a panel",
-        description: () => `Hide one of the app's panels. ${which()}`,
-        input: { type: "object", properties: { panel: panelArg }, required: ["panel"] },
+        description: () => `Hide one of the app's panels. ${which()}${others()}`,
+        input: { type: "object", properties: { panel: openArg }, required: ["panel"] },
         agent: true,
         run: (args) => {
-          this.close(named(args).id);
-          return `The ${named(args).title} panel is closed.`;
+          const p = opened(args),
+            title = p.title;
+          p.close();
+          return `The ${title} panel is closed.`;
+        },
+      },
+      {
+        id: "panels.layout",
+        title: "Describe the layout",
+        description:
+          "Where each open panel is and how big, which one the user used last, the part of the screen no panel covers, and the panels that can be opened.",
+        agent: true,
+        palette: false,
+        run: () => this.layout(),
+      },
+      {
+        id: "panels.resize",
+        title: "Resize a panel",
+        description: () =>
+          `Make an open panel wider, narrower, taller or shorter, in CSS pixels. A panel docked on the left or right takes a width, one on the top or bottom a height; a floating one either or both. ${which()}${others()}`,
+        input: {
+          type: "object",
+          properties: {
+            panel: openArg,
+            width: { type: "number", description: "its new width, in pixels" },
+            height: { type: "number", description: "its new height, in pixels" },
+          },
+          required: ["panel"],
+        },
+        agent: true,
+        run: (args) => {
+          const p = opened(args);
+          const width = pixels(args.width, "width"),
+            height = pixels(args.height, "height");
+          if (width === undefined && height === undefined)
+            throw new Error("give a width, a height, or both");
+          const now = this.resize(p, { width, height });
+          return `The ${p.title} panel is ${now.width}×${now.height} pixels.`;
+        },
+      },
+      {
+        id: "panels.focus",
+        title: "Bring a panel to the front",
+        description: () =>
+          `Show an open panel in front: the tab in front where it is docked, the window on top where it floats. ${which()}${others()}`,
+        input: { type: "object", properties: { panel: openArg }, required: ["panel"] },
+        agent: true,
+        run: (args) => {
+          const p = opened(args);
+          p.focus();
+          return `The ${p.title} panel is in front.`;
+        },
+      },
+      {
+        id: "panels.expand",
+        title: "Expand or restore a panel",
+        description: () =>
+          `Let an open panel fill the screen, or put it back where it was. ${which()}${others()}`,
+        input: {
+          type: "object",
+          properties: {
+            panel: openArg,
+            expanded: {
+              type: "boolean",
+              description: "true to fill the screen (the default), false to put it back",
+            },
+          },
+          required: ["panel"],
+        },
+        agent: true,
+        run: (args) => {
+          const p = opened(args),
+            full = args.expanded !== false;
+          p.setMode(full ? "fullscreen" : "window");
+          p.focus();
+          return full ? `The ${p.title} panel fills the screen.` : `The ${p.title} panel is back.`;
         },
       },
       {
@@ -523,6 +676,98 @@ export class PanelManager {
     this.events.emit("change", undefined);
   }
 
+  /** Where each open panel is: what the agent reads (panels.layout). Rectangles are in CSS pixels
+   *  from the desk's top left; `place` is the edge it is docked on, "docked" in a group that is
+   *  no edge of its own (the user split one), or "float"; `behind` is a tab another one covers. */
+  layout(): DeskLayout {
+    const o = this.desk.getBoundingClientRect(),
+      front = this.front();
+    const a = this.area(),
+      root = this.shell.root.getBoundingClientRect();
+    return {
+      desk: { width: Math.round(o.width), height: Math.round(o.height) },
+      free: {
+        x: Math.round(a.x + root.left - o.left),
+        y: Math.round(a.y + root.top - o.top),
+        width: Math.round(a.w),
+        height: Math.round(a.h),
+      },
+      panels: this.list().map((p) => {
+        const r = this.frameOf(p);
+        const spot = this.spotOf(p);
+        return {
+          panel: p.key,
+          type: p.type.id,
+          title: p.title,
+          place:
+            spot.place === "float"
+              ? "float"
+              : spot.place === "group"
+                ? (spot.edge ?? "docked")
+                : spot.edge,
+          x: Math.round(r.left - o.left),
+          y: Math.round(r.top - o.top),
+          width: Math.round(r.width),
+          height: Math.round(r.height),
+          ...(p === front ? { front: true } : {}),
+          ...(p.dv.group.activePanel?.id !== p.key ? { behind: true } : {}),
+          ...(p.mode === "fullscreen" ? { expanded: true } : {}),
+        };
+      }),
+      closed: this.types_()
+        .filter((t) => t.dock && !this.open_.has(t.id))
+        .map((t) => ({ panel: t.id, title: t.title })),
+    };
+  }
+
+  /** Make a panel this size. Docked, it changes across its edge only (the middle of the desk
+   *  takes the difference, the other docked panels keep theirs); floating, it keeps its corner. */
+  resize(panel: Panel, size: { width?: number | undefined; height?: number | undefined }) {
+    if (panel.mode === "fullscreen") panel.setMode("window");
+    const group = panel.dv.group,
+      W = this.desk.clientWidth,
+      H = this.desk.clientHeight;
+    if (group.api.location.type === "floating") {
+      const r = (this.spotOf(panel) as { rect: Rect }).rect;
+      const w = clamp(size.width ?? r.w, 200, W),
+        ht = clamp(size.height ?? r.h, 120, H);
+      this.dockview.addFloatingGroup(
+        group,
+        this.bounds({ x: Math.min(r.x, W - w), y: Math.min(r.y, H - ht), w, h: ht }),
+      );
+    } else {
+      const spot = this.spotOf(panel);
+      const edge = spot.place === "group" ? spot.edge : undefined;
+      const across = (
+        edge ? (edge === "left" || edge === "right" ? ["width"] : ["height"]) : ["width", "height"]
+      ) as ("width" | "height")[];
+      const want: { width?: number; height?: number } = {};
+      if (across.includes("width") && size.width !== undefined)
+        want.width = clamp(size.width, 160, W * 0.9);
+      if (across.includes("height") && size.height !== undefined)
+        want.height = clamp(size.height, 100, H * 0.9);
+      if (want.width === undefined && want.height === undefined)
+        throw new Error(
+          `the ${panel.title} panel is docked on the ${edge}: it takes a ${across[0]}`,
+        );
+      this.holding(() => group.api.setSize(want), group.id);
+    }
+    this.events.emit("change", undefined);
+    const now = this.frameOf(panel);
+    return { width: Math.round(now.width), height: Math.round(now.height) };
+  }
+
+  /** the box a panel's group takes on the desk. A floating group's own element is laid out a frame
+   *  later than its window, so that is read from the window: the size it was given, border and all. */
+  private frameOf(panel: Panel): { left: number; top: number; width: number; height: number } {
+    const g = panel.dv.group.element;
+    const win =
+      panel.dv.group.api.location.type === "floating"
+        ? g.closest<HTMLElement>(".dv-resize-container")
+        : null;
+    return (win ?? g).getBoundingClientRect();
+  }
+
   /** the part of the desk no docked panel covers, in the root's coordinates */
   area(): Rect {
     const r = this.stageEl.getBoundingClientRect(),
@@ -544,7 +789,7 @@ export class PanelManager {
         id: group.id,
         edge: (Object.keys(this.edges) as Edge[]).find((e) => this.edges[e] === group.id),
       };
-    const r = group.element.getBoundingClientRect(),
+    const r = this.frameOf(panel),
       o = this.desk.getBoundingClientRect();
     return {
       place: "float",
@@ -685,7 +930,7 @@ export class PanelManager {
   private make(key: string, typeId: string): Panel | null {
     const type = this.types.get(typeId);
     if (!type || this.open_.has(key)) return null;
-    if (!this.opening.has(key) && !(type.dock && key === type.id)) return null;
+    if (!this.opening.has(key) && !(type.dock && key === type.id) && !type.restores) return null;
     const panel = new Panel(key, type, this);
     this.open_.set(key, panel);
     return panel;
@@ -832,9 +1077,11 @@ export class PanelManager {
    *  makes room for a new docked group by squeezing its neighbours (down to their minimum), and
    *  reports the layout only later, when the squeezed sizes look like the ones to keep. So the
    *  sizes are read before and put back straight after, while it is still known which is which. */
-  private holding<T>(fn: () => T): T {
+  private holding<T>(fn: () => T, except?: string): T {
     const before = new Map(
-      this.docked().map((g) => [g.id, { width: g.api.width, height: g.api.height }]),
+      this.docked()
+        .filter((g) => g.id !== except)
+        .map((g) => [g.id, { width: g.api.width, height: g.api.height }]),
     );
     const deskW = this.desk.clientWidth,
       deskH = this.desk.clientHeight;

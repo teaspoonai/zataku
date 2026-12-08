@@ -17,6 +17,7 @@
     "e2e": "node tests/e2e.mjs"
   },
   "dependencies": {
+    "@agentclientprotocol/sdk": "^2.13.0",
     "@modelcontextprotocol/client": "^2.4.0",
     "@modelcontextprotocol/core": "^2.4.0",
     "@modelcontextprotocol/ext-apps": "^2.0.4",
@@ -25,6 +26,7 @@
     "dockview": "^8.11.1",
     "dompurify": "^3.5.1",
     "markdown-it": "^15.0.3",
+    "ws": "^8.23.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -37,7 +39,6 @@
     "puppeteer-core": "^24.43.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
-    "vitest": "^4.1.12",
-    "ws": "^8.23.1"
+    "vitest": "^4.1.12"
   }
 }
