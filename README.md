@@ -32,7 +32,7 @@ Plain TypeScript and the DOM; no UI framework. Vite for development.
 **Contents:** [Try it](#try-it) · [How it fits together](#how-it-fits-together) ·
 [A plugin](#a-plugin) · [Where panels go](#where-panels-go) · [Themes](#themes) ·
 [Commands](#commands) · [Widgets](#widgets) · [An agent](#an-agent) · [Apps](#apps) ·
-[ACP agents](#acp-agents) ·
+[ACP agents](#acp-agents) · [Running it](#running-it) ·
 [OpenClaw](#openclaw) · [Tests](#tests) · [Status](#status) · [Built with](#built-with)
 
 ## Try it
@@ -42,6 +42,12 @@ Needs Node 20 or later.
 ```sh
 npm install
 npm run dev          # http://localhost:5273 (the app sandbox takes the next port, 5274)
+```
+
+Or without Vite, as it would be deployed (see [Running it](#running-it)):
+
+```sh
+npm run build && npm start
 ```
 
 The example app (`examples/app.ts`) starts on the MCP bench, connected to a demo MCP server the
@@ -75,7 +81,8 @@ src/chat      the chat plugin: the chat panel, app panels, settings
 src/widgets   widgets: pages the agent writes, shown in the app sandbox
 src/bridge    the page's end of the command bridge (commands as the agent's tools)
 plugins/      agents: openclaw, acp, mcp-bench
-server/       the app sandbox (its own origin), the command bridge, the ACP relay, the Vite plugin that runs them
+server/       the server side: the app sandbox (its own origin), the command bridge, the ACP relay
+              (host.ts puts them together), and what runs them: the Vite plugin, the standalone server
 examples/     the example app and the demo MCP server
 ```
 
@@ -219,7 +226,7 @@ and to reset the layout. The palette lists the commands that need no arguments.
 
 **The agent's side.** Commands marked `agent: true` are offered to the agent as two MCP tools,
 `list_commands` and `run_command`, by the command bridge: `agentCommands()` in the app, and
-`zataku({ bridge: true })` in the Vite config, which serves them at `/zataku/mcp`. The title and
+`"bridge": true` in `zataku.config.json`, which serves them at `/zataku/mcp`. The title and
 description the palette shows are what the agent reads. Out of the box the agent has the desk
 and the theme; nothing else is exposed unless a plugin says so:
 
@@ -311,23 +318,29 @@ stdout, and a page can't start a process. So the server starts it: the ACP relay
 passes the messages through a WebSocket. The page is the ACP client (`plugins/acp`, with the
 official [TypeScript SDK](https://github.com/agentclientprotocol/typescript-sdk)).
 
-```ts
-// vite.config.ts
-zataku({
-  sandboxPort: 5274,
-  bridge: true,
-  acp: {
-    agents: {
-      claude: {
-        name: "Claude Code",
-        command: "npx",
-        args: ["-y", "@agentclientprotocol/claude-agent-acp"],
+```jsonc
+// zataku.config.json: read by the dev server and the standalone server alike
+{
+  "bridge": true,
+  "acp": {
+    "agents": {
+      "claude": {
+        "name": "Claude Code",
+        "command": "npx",
+        "args": ["-y", "@agentclientprotocol/claude-agent-acp"],
       },
-      gemini: { name: "Gemini CLI", command: "gemini", args: ["--acp"] },
-      codex: { name: "Codex", command: "npx", args: ["-y", "@agentclientprotocol/codex-acp"] },
+      "gemini": { "name": "Gemini CLI", "command": "gemini", "args": ["--acp"] },
+      "codex": {
+        "name": "Codex",
+        "command": "npx",
+        "args": ["-y", "@agentclientprotocol/codex-acp"],
+      },
     },
   },
-});
+}
+```
+
+```ts
 // the app
 await shell.use(chat(), agentCommands(), deskNotes(), acp());
 ```
@@ -354,7 +367,7 @@ relay checks every folder the page asks for: it must exist, and with `folders` i
 one of those or inside one:
 
 ```ts
-claude: { command: "npx", args: ["-y", "@agentclientprotocol/claude-agent-acp"], cwd: "~/agent-work", folders: ["~/agent-work", "~/projects"] },
+"claude": { "command": "npx", "args": ["-y", "@agentclientprotocol/claude-agent-acp"], "cwd": "~/agent-work", "folders": ["~/agent-work", "~/projects"] }
 ```
 
 The page offers no files or terminal of its own; the agent uses its own. Only agents in the config
@@ -379,6 +392,40 @@ The plugin is a browser operator client, like OpenClaw's own Control UI.
 What it covers: typed chat with streamed replies, sessions, realtime voice through the gateway
 relay, MCP App views, context notes (system events).
 
+## Running it
+
+`npm run dev` is for working on zataku. To run an app without Vite, build it and start the
+standalone server: one Node process that serves the built page and runs its server side (the
+sandbox, the command bridge, the ACP relay, the demo MCP server), from the same
+`zataku.config.json` the dev server reads.
+
+```sh
+npm run build        # the page into dist/, the server into dist-server/
+npm start            # http://127.0.0.1:5273, the sandbox on 5274
+node dist-server/cli.js --port 8080 --host 0.0.0.0 --config my.config.json
+```
+
+| Setting (file / flag)                | What it is                                                                 |
+| ------------------------------------ | -------------------------------------------------------------------------- |
+| `port` / `--port` (or `PORT`)        | the page's port (default 5273)                                             |
+| `host` / `--host` (or `HOST`)        | the interface (default 127.0.0.1: this machine only)                       |
+| `sandboxPort` / `--sandbox-port`     | the app sandbox's port (default: port + 1)                                 |
+| `origins` / `--origin`               | other addresses the page is reached at (a proxy's, a name)                 |
+| `sandboxOrigin` / `--sandbox-origin` | where the browser reaches the sandbox, behind a proxy                      |
+| `dir` / `--dir`                      | the built app (default `dist`)                                             |
+| `bridge`, `demo`, `acp`              | the server side, as in [Commands](#commands) and [ACP agents](#acp-agents) |
+
+The page is told where the sandbox is when it is served, so one build runs on any port. The
+sandbox must be an origin of its own: behind a proxy, give it its own name (or port) and say so
+with `sandboxOrigin`, and list the page's public address in `origins` (only pages there may
+embed it). Packages stay in `node_modules`, so a deployment is the repository, `npm ci`, and the
+two built folders. `startServer()` (`server/server.ts`) is the same server for code, a desktop
+app's main process say.
+
+It listens on this machine only unless told otherwise. Whoever can reach it can run the app's
+commands and start its agents, so put it on a network you trust (or behind a proxy that signs
+people in) before giving it `--host 0.0.0.0`.
+
 ## Tests
 
 ```sh
@@ -390,6 +437,10 @@ npm run format:check # prettier; `npm run format` writes
 # end to end in headless Chrome (expects it at /usr/bin/google-chrome), against the running dev server
 ZATAKU_MOCK_GATEWAY=5290 ZATAKU_MOCK_ACP=1 npm run dev
 ZATAKU_MOCK_GATEWAY=5290 ZATAKU_MOCK_ACP=1 npm run e2e
+
+# or against the standalone server (no stand-in gateway there)
+npm run build && node dist-server/cli.js --config tests/standalone.config.json --port 5373
+ZATAKU_MOCK_ACP=1 npm run e2e -- http://localhost:5373/
 ```
 
 The end-to-end run drives the example app with a real pointer: panels dock, float, resize and

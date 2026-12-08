@@ -1,0 +1,10 @@
+{
+  "bridge": true,
+  "demo": true,
+  "dir": "../dist",
+  "acp": {
+    "agents": {
+      "mock": { "name": "Mock agent", "command": "node", "args": ["tests/mock-acp-agent.mjs"] }
+    }
+  }
+}

@@ -3,3 +3,4 @@ dist
 .certs
 *.log
 tests/shots
+dist-server

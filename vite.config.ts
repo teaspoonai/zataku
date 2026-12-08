@@ -1,18 +1,15 @@
 import { defineConfig } from "vite";
 import { zataku } from "./server/vite-plugin";
-import type { AcpAgentConfig } from "./server/acp";
+import type { ServerConfig } from "./server/server";
+import settings from "./zataku.config.json" with { type: "json" };
 
-const PORT = Number(process.env.PORT) || 5273;
+// The dev server runs what the standalone server does (npm start), from the same settings,
+// zataku.config.json: the command bridge, the demo MCP server, and the ACP agents it can start
+// (each a command that speaks ACP over stdio; picking one in the chat starts it).
+const config = settings as ServerConfig;
+const PORT = Number(process.env.PORT) || config.port || 5273;
 
-// ACP agents the example app can start (the ACP relay, server/acp.ts): each is a command that
-// speaks ACP over stdio. Picking one in the chat starts it; it stops when the page goes.
-const agents: Record<string, AcpAgentConfig> = {
-  claude: {
-    name: "Claude Code",
-    command: "npx",
-    args: ["-y", "@agentclientprotocol/claude-agent-acp"],
-  },
-};
+const agents = { ...config.acp?.agents };
 // ZATAKU_MOCK_ACP=1: a stand-in agent for the end-to-end test
 if (process.env.ZATAKU_MOCK_ACP)
   agents.mock = {
@@ -24,5 +21,12 @@ if (process.env.ZATAKU_MOCK_ACP)
 export default defineConfig({
   server: { port: PORT, strictPort: true },
   preview: { port: PORT, strictPort: true },
-  plugins: [zataku({ sandboxPort: PORT + 1, demo: true, bridge: true, acp: { agents } })],
+  plugins: [
+    zataku({
+      sandboxPort: config.sandboxPort ?? PORT + 1,
+      ...(config.bridge === undefined ? {} : { bridge: config.bridge }),
+      ...(config.demo === undefined ? {} : { demo: config.demo }),
+      acp: { agents },
+    }),
+  ],
 });

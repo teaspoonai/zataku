@@ -590,7 +590,7 @@ try {
     "widgets.show puts the agent's page on the desk, in the sandbox",
     /id "forecast"/.test(shown) &&
       (await wf.$eval("#wtext", (e) => e.textContent)) === "60°F, showers" &&
-      !wf.url().startsWith("http://localhost:5273"),
+      new URL(wf.parentFrame().url()).origin !== new URL(url).origin,
     shown,
   );
   const surface = await page.evaluate(

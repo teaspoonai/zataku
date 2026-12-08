@@ -3,11 +3,15 @@ import type { Plugin } from "../core/shell";
 // Desk notes: the agent hears what the user does with the panels (opens, closes, moves or expands
 // one) as a note for its next turn, so it knows what is in front of them without asking. What the
 // agent did itself, through the command bridge, isn't told back to it. Changes close together are
-// told together, as they ended up: a panel dragged across the desk and dropped is one move.
+// told together, as they ended up: a panel dragged across the desk and dropped is one move (and
+// a desk that keeps changing is told at least every few seconds). An agent that takes over hears
+// what happens from then on, not what its predecessor missed.
 
 export interface DeskNotesOptions {
   /** how long the desk is left to settle before the agent is told, ms (default 1500) */
   delay?: number;
+  /** the longest the agent waits to be told while the desk keeps changing, ms (default 5000) */
+  maxDelay?: number;
 }
 
 interface Seen {
@@ -20,10 +24,13 @@ export function deskNotes(opts: DeskNotesOptions = {}): Plugin {
   return {
     id: "desk-notes",
     setup(shell) {
-      const delay = opts.delay ?? 1500;
+      const delay = opts.delay ?? 1500,
+        maxDelay = Math.max(delay, opts.maxDelay ?? 5000);
       let tracking = false,
         agentRuns = 0;
       let timer: ReturnType<typeof setTimeout> | null = null;
+      /** when the oldest change not yet told happened */
+      let pendingSince = 0;
       /** the desk as last seen */
       let last = new Map<string, Seen>();
       /** each panel the user changed since the agent was last told, as it was before */
@@ -56,11 +63,14 @@ export function deskNotes(opts: DeskNotesOptions = {}): Plugin {
         // the desk settles: tell once it has been still a moment (a click on a tab is no change)
         if (moved && before.size && !agentRuns) {
           if (timer) clearTimeout(timer);
-          timer = setTimeout(tell, delay);
+          pendingSince ||= Date.now();
+          const left = pendingSince + maxDelay - Date.now();
+          timer = setTimeout(tell, Math.max(0, Math.min(delay, left)));
         }
       };
       const tell = () => {
         timer = null;
+        pendingSince = 0;
         const lines: string[] = [];
         for (const [key, was] of before) {
           const is = last.get(key) ?? null;
@@ -81,8 +91,20 @@ export function deskNotes(opts: DeskNotesOptions = {}): Plugin {
         }),
         shell.commands.events.on("ran", ({ by }) => {
           if (by !== "agent") return;
-          seen();
-          agentRuns = Math.max(0, agentRuns - 1);
+          try {
+            seen();
+          } finally {
+            agentRuns = Math.max(0, agentRuns - 1);
+          }
+        }),
+        // another agent: it starts from the desk as it is now
+        shell.agents.events.on("change", () => {
+          if (!tracking) return;
+          if (timer) clearTimeout(timer);
+          timer = null;
+          pendingSince = 0;
+          before.clear();
+          last = read();
         }),
         // what the desk comes back as isn't news
         shell.events.on("ready", () => {
