@@ -130,6 +130,7 @@ export function acpRelay(opts: AcpRelayOptions) {
   };
 
   const relay = (ws: WebSocket, id: string, config: AcpAgentConfig) => {
+    ws.on("error", () => undefined); // a broken frame, say: it closes, and that stops the agent
     let child: ChildProcess;
     let stderr = "";
     const tell = (params: Record<string, unknown>) => {

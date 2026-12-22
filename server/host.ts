@@ -101,8 +101,10 @@ export async function createHost(opts: HostOptions): Promise<Host> {
       return false;
     },
     upgrade(req, socket, head) {
-      if (!req.url?.startsWith("/zataku/") || knownHost(req.headers.host, hosts))
-        return upgrade(req, socket, head);
+      if (!req.url?.startsWith("/zataku/")) return false;
+      // an upgraded socket has no listener of the server's: a reset would end the process
+      socket.on("error", () => socket.destroy());
+      if (knownHost(req.headers.host, hosts)) return upgrade(req, socket, head);
       socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
       return true;
     },

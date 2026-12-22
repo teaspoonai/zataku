@@ -4,11 +4,12 @@ import type { McpUiResourceCsp } from "@modelcontextprotocol/ext-apps/app-bridge
 // is loaded through a proxy page on an origin of its own, whose Content-Security-Policy header is
 // built from what the app's resource declared (nothing declared: no network at all).
 
-/** a domain list safe to put in a CSP header: no separators, quotes or whitespace */
+/** a domain list safe to put in a CSP header: plain ASCII (a header holds nothing else; an
+ *  international name is written in its xn-- form), no separators, quotes or whitespace */
 export function cspSources(domains: unknown): string[] {
   return Array.isArray(domains)
     ? domains.filter(
-        (d): d is string => typeof d === "string" && d.length > 0 && !/[;,\r\n'" ]/.test(d),
+        (d): d is string => typeof d === "string" && /^[!-~]+$/.test(d) && !/[;,'"]/.test(d),
       )
     : [];
 }

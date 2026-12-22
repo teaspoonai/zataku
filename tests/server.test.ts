@@ -114,7 +114,39 @@ describe("the standalone server", () => {
     expect(
       await raw("GET // HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", sandbox),
     ).toContain(" 404 ");
+    // a source that can't be in a header is left out of the policy
+    const csp = encodeURIComponent('{"resourceDomains":["\u4e2d","https://cdn.example"]}');
+    const page = await fetch(`http://127.0.0.1:${sandbox}/sandbox?csp=${csp}`);
+    expect(page.headers.get("content-security-policy")).toContain(
+      "data: blob: https://cdn.example;",
+    );
     expect((await fetch(`${base}/`)).status).toBe(200);
+  });
+
+  it("outlives connections that break", async () => {
+    const port = Number(new URL(base).port);
+    const upgrade = (host: string) =>
+      `GET /zataku/acp/mock HTTP/1.1\r\nHost: ${host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`;
+    const broken = (host: string, then: (s: net.Socket) => void) =>
+      new Promise<void>((resolve) => {
+        const s = net.connect(port, "127.0.0.1", () => s.write(upgrade(host)));
+        s.once("data", () => then(s));
+        s.on("error", () => undefined);
+        s.on("close", () => resolve());
+      });
+    // refused, and reset by the other side; then accepted, and sent what isn't a frame
+    for (let i = 0; i < 30; i++) await broken("evil.example", (s) => s.resetAndDestroy());
+    await broken("localhost", (s) => s.write(Buffer.from([0xff, 0xff, 0xff])));
+    expect((await fetch(`${base}/`)).status).toBe(200);
+  });
+
+  it("starts for a page with a scheme of its own (a desktop app)", async () => {
+    const at = 43500 + Math.floor(Math.random() * 1000);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zataku-dist-"));
+    fs.writeFileSync(path.join(dir, "index.html"), "<head></head>");
+    const app = await startServer({ port: at, dir, origins: ["app://zataku"] });
+    expect((await fetch(`http://127.0.0.1:${at}/`)).status).toBe(200);
+    await app.close();
   });
 
   it("doesn't start an agent, or run commands, for a name that isn't its own", async () => {
