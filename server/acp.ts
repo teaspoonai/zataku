@@ -101,8 +101,8 @@ export function acpRelay(opts: AcpRelayOptions) {
 
   /** GET /zataku/acp: the agents set up here */
   const list = (req: IncomingMessage, res: ServerResponse) => {
-    const url = new URL(req.url ?? "/", "http://relay");
-    if (req.method !== "GET" || (url.pathname !== "/" && url.pathname !== "")) {
+    const path = (req.url ?? "/").split("?")[0];
+    if (req.method !== "GET" || (path !== "/" && path !== "")) {
       res.writeHead(404).end();
       return;
     }
@@ -112,10 +112,12 @@ export function acpRelay(opts: AcpRelayOptions) {
 
   /** an HTTP upgrade: true when it was for us (to /zataku/acp/<id>) */
   const upgrade = (req: IncomingMessage, socket: Duplex, head: Buffer): boolean => {
-    const url = new URL(req.url ?? "/", "http://relay");
-    const m = /^\/zataku\/acp\/([^/]+)$/.exec(url.pathname);
+    // matched as it came: any page can send any address here, and parsing a malformed one (a stray
+    // "%", "//") throws, which in an event listener would take the whole server down. An id needs
+    // no decoding (ID).
+    const m = /^\/zataku\/acp\/([^/?]+)(?:\?.*)?$/.exec(req.url ?? "/");
     if (!m) return false;
-    const id = decodeURIComponent(m[1]!);
+    const id = m[1]!;
     const config = agents.find(([k]) => k === id)?.[1];
     const origin = req.headers.origin;
     const sameOrigin = !origin || safeHost(origin) === req.headers.host;

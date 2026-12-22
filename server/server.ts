@@ -48,6 +48,10 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
     ...(config.bridge === undefined ? {} : { bridge: config.bridge }),
     ...(config.acp ? { acp: config.acp } : {}),
     ...(config.demo === undefined ? {} : { demo: config.demo }),
+    hosts:
+      config.hosts === true
+        ? true
+        : [...(config.hosts ?? []), ...origins.map((o) => new URL(o).hostname)],
     sandbox: { port: sandboxPort, host, hostOrigins: origins },
   });
   const sandboxAt = config.sandboxOrigin ?? String(sandboxPort);

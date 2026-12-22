@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
+import { isIP } from "node:net";
+import os from "node:os";
 import { startSandbox } from "./sandbox";
 import { commandBridge } from "./bridge";
 import { acpRelay, type AcpRelayOptions } from "./acp";
@@ -19,6 +21,9 @@ export interface HostConfig {
   acp?: AcpRelayOptions;
   /** examples/demo-server.ts at /demo/mcp */
   demo?: boolean;
+  /** the names this server is reached by, besides addresses, localhost and this machine's own
+   *  (".example.com": and every name under it; true: any name, with no protection) */
+  hosts?: string[] | true;
 }
 
 export interface HostOptions extends HostConfig {
@@ -74,12 +79,17 @@ export async function createHost(opts: HostOptions): Promise<Host> {
     routes.push(["/demo/mcp", (req, res) => void fetchStyle(handler.fetch, req, res)]);
   }
 
+  const hosts = opts.hosts ?? [];
   return {
     handle(req, res) {
       const url = req.url ?? "/";
       const path = url.split("?")[0]!;
       for (const [prefix, route] of routes) {
         if (path !== prefix && !path.startsWith(`${prefix}/`)) continue;
+        if (!knownHost(req.headers.host, hosts)) {
+          res.writeHead(403, { "content-type": "text/plain; charset=utf-8" }).end(UNKNOWN_HOST);
+          return true;
+        }
         // as a mounted handler sees it: the path below the prefix, the whole one kept
         const r = req as IncomingMessage & { originalUrl?: string };
         r.originalUrl ??= url;
@@ -90,11 +100,43 @@ export async function createHost(opts: HostOptions): Promise<Host> {
       }
       return false;
     },
-    upgrade: (req, socket, head) => upgrade(req, socket, head),
+    upgrade(req, socket, head) {
+      if (!req.url?.startsWith("/zataku/") || knownHost(req.headers.host, hosts))
+        return upgrade(req, socket, head);
+      socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+      return true;
+    },
     close() {
       for (const close of closers.splice(0)) close();
     },
   };
+}
+
+const UNKNOWN_HOST = "This server isn't known by that name (add it to its origins).";
+
+/** The name a request asked for is one of this server's. A web page elsewhere can point a name of
+ *  its own at this machine (DNS rebinding), and is then same-origin with what it finds here: the
+ *  agents, the app's commands. An address, localhost and this machine's name can't be used so. */
+export function knownHost(host: string | undefined, hosts: readonly string[] | true): boolean {
+  if (!host || hosts === true) return true; // no Host: not a browser
+  const name = host
+    .replace(/:\d+$/, "")
+    .replace(/^\[(.*)\]$/, "$1")
+    .toLowerCase();
+  const own = os.hostname().toLowerCase();
+  return (
+    isIP(name) !== 0 ||
+    name === "localhost" ||
+    name.endsWith(".localhost") ||
+    name === own ||
+    name === `${own}.local` ||
+    hosts.some((h) => {
+      const known = h.toLowerCase();
+      return known.startsWith(".")
+        ? name === known.slice(1) || name.endsWith(known)
+        : name === known;
+    })
+  );
 }
 
 /** the origins a page served on this port is reached at, on this machine */

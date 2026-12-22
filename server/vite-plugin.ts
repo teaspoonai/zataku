@@ -17,10 +17,16 @@ export function zataku(opts: ZatakuOptions): Plugin {
     port: number,
     use: (fn: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void,
     http: HttpServer | null | undefined,
+    allowed: string[] | true | undefined,
   ) => {
     const origins = localOrigins(port);
     const host = await createHost({
       ...opts,
+      // the names Vite answers to are ours too
+      hosts:
+        opts.hosts === true || allowed === true
+          ? true
+          : [...(opts.hosts ?? []), ...(allowed ?? [])],
       sandbox: { port: opts.sandboxPort, hostOrigins: origins },
     });
     use((req, res, next) => {
@@ -45,6 +51,7 @@ export function zataku(opts: ZatakuOptions): Plugin {
         server.config.server.port ?? 5173,
         (fn) => server.middlewares.use(fn),
         server.httpServer as HttpServer | null,
+        server.config.server.allowedHosts,
       );
     },
     async configurePreviewServer(server) {
@@ -52,6 +59,7 @@ export function zataku(opts: ZatakuOptions): Plugin {
         server.config.preview.port ?? 4173,
         (fn) => server.middlewares.use(fn),
         server.httpServer as HttpServer | null,
+        server.config.preview.allowedHosts,
       );
     },
   };
