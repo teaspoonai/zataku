@@ -63,11 +63,12 @@ export function sandboxPage(hostOrigins: string[]): string {
 export function startSandbox(opts: SandboxOptions): http.Server {
   const page = sandboxPage(opts.hostOrigins);
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url ?? "/", "http://sandbox");
-    if (req.method !== "GET" || url.pathname !== "/sandbox") {
+    // (compared before it is parsed: a malformed address would throw, and end the server)
+    if (req.method !== "GET" || (req.url ?? "/").split("?")[0] !== "/sandbox") {
       res.writeHead(404).end("Only the app sandbox is served here.");
       return;
     }
+    const url = new URL(req.url!, "http://sandbox");
     let csp: unknown;
     try {
       csp = url.searchParams.has("csp") ? JSON.parse(url.searchParams.get("csp")!) : undefined;

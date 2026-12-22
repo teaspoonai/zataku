@@ -153,8 +153,8 @@ export function commandBridge() {
 
   /** the page's side: mount at /zataku/bridge */
   const page = async (req: IncomingMessage, res: ServerResponse) => {
-    const url = new URL(req.url ?? "/", "http://bridge");
     try {
+      const url = new URL(req.url ?? "/", "http://bridge"); // throws on a malformed address
       if (req.method === "GET" && url.pathname === "/events") {
         const named = url.searchParams.get("page") ?? "";
         const id = PAGE_ID.test(named) ? named : randomUUID();

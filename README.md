@@ -453,7 +453,8 @@ node dist-server/cli.js --port 8080 --host 0.0.0.0 --config my.config.json
 The page is told where the sandbox is when it is served, so one build runs on any port. The
 sandbox must be an origin of its own: behind a proxy, give it its own name (or port) and say so
 with `sandboxOrigin`, and list the page's public address in `origins` (only pages there may
-embed it). Packages stay in `node_modules`, so a deployment is the repository, `npm ci`, and the
+embed it, and a name that isn't listed gets no agents and no commands: that is what stops
+another site pointing its own name at this server). Packages stay in `node_modules`, so a deployment is the repository, `npm ci`, and the
 two built folders. `startServer()` (`server/server.ts`) is the same server for code, a desktop
 app's main process say.
 

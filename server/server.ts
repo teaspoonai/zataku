@@ -48,6 +48,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
     ...(config.bridge === undefined ? {} : { bridge: config.bridge }),
     ...(config.acp ? { acp: config.acp } : {}),
     ...(config.demo === undefined ? {} : { demo: config.demo }),
+    hosts: config.hosts === true ? true : [...(config.hosts ?? []), ...origins.flatMap(hostName)],
     sandbox: { port: sandboxPort, host, hostOrigins: origins },
   });
   const sandboxAt = config.sandboxOrigin ?? String(sandboxPort);
@@ -106,6 +107,15 @@ export function pageOrigins(port: number, host: string, extra: string[]): string
     }
   }
   return [...out];
+}
+
+/** the host name in an origin; none for one without (a desktop app's own scheme is "null") */
+function hostName(origin: string): string[] {
+  try {
+    return [new URL(origin).hostname];
+  } catch {
+    return [];
+  }
 }
 
 /** reachable from other machines */
